@@ -61,7 +61,7 @@ public sealed partial class ConfluenceService
 
     /// <summary>
     /// Writes the page (same content as <see cref="GetPageAsync"/>) to a local file and returns only a one-line
-    /// confirmation, so the body never enters the conversation. A <c>.zip</c> target also packs the page's images.
+    /// confirmation, so the body never enters the conversation. A <c>.zip</c> target also packs the page's attachments.
     /// </summary>
     public async Task<string> ExportPageAsync(string pageId, string? saveTo, string? format, CancellationToken ct) =>
         await ExportPageAsync(pageId, saveTo, format, overwrite: false, ct).ConfigureAwait(false);
@@ -77,7 +77,7 @@ public sealed partial class ConfluenceService
 
         if (storage && saveTo.TrimEnd().EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
         {
-            throw new ArgumentException("A .zip export (Markdown with images) needs format=markdown.");
+            throw new ArgumentException("A .zip export (Markdown with attachments) needs format=markdown.");
         }
 
         var page = await Api.GetPageAsync(ValidateId(pageId), includeBody: true, ct).ConfigureAwait(false);
@@ -98,7 +98,7 @@ public sealed partial class ConfluenceService
             LocalSavePath.EnsureMayReplace(file.FullName, overwrite, head => head.StartsWith("---\nid: ", StringComparison.Ordinal));
         }
 
-        var export = storage ? null : await ExportMarkdownAsync(page, images: zip, ct).ConfigureAwait(false);
+        var export = storage ? null : await ExportMarkdownAsync(page, attachments: zip, ct).ConfigureAwait(false);
         try
         {
             file.Directory?.Create();
@@ -120,13 +120,13 @@ public sealed partial class ConfluenceService
 
         file.Refresh();
         var images = !zip ? string.Empty
-            : $", {export!.Images.Count} image{(export.Images.Count == 1 ? "" : "s")}{(export.Missing > 0 ? $", {export.Missing} not downloaded" : "")}";
+            : $", {export!.Files.Count} attachment{(export.Files.Count == 1 ? "" : "s")}{(export.Missing > 0 ? $", {export.Missing} not included" : "")}";
         return $"Saved {page.Id} '{page.Title}' v{page.Version} to {file.FullName} ({Math.Max(1, file.Length / 1024)} KB{images}).";
     }
 
     private static StringBuilder RenderPage(ConfluencePage page, bool storage)
     {
-        var header = new StringBuilder($"---\nid: {page.Id}\ntitle: {page.Title}\nversion: {page.Version}\n---\n");
+        var header = FrontMatter(page);
         // The Markdown is appended to the header directly: large pages are not copied once more.
         return storage ? header.Append(page.StorageBody) : ConfluenceMarkupConverter.ToMarkdown(page.StorageBody ?? string.Empty, header);
     }

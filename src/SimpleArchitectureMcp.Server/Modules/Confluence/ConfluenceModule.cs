@@ -53,7 +53,7 @@ public static class ConfluenceModule
             },
             Conversions =
             [
-                new("page-md", "Page → Markdown (.md, or .zip with images)", "text", "Page id or page URL", null,
+                new("page-md", "Page → Markdown (.md, or .zip with attachments)", "text", "Page id or page URL", null,
                     (sp, input, ct) => sp.GetRequiredService<ConfluenceService>().DownloadPageAsync(input.Text!, ct)),
             ],
             ToolUnavailable = async (sp, tool, ct) =>

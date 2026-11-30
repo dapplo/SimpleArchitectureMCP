@@ -34,7 +34,7 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
     [Description("Save a page as a local Markdown file (like confluence_get_page) without returning its body.")]
     public Task<string> ExportPage(
         string page_id,
-        [Description(".md file, .zip (Markdown + images), or folder (.md named after the title)")] string save_to,
+        [Description(".md file, .zip (Markdown + attachments), or folder (.md named after the title)")] string save_to,
         [Description("markdown or storage")] string format = "markdown",
         [Description("Replace an existing file that is not an earlier export")] bool overwrite = false,
         CancellationToken cancellationToken = default) =>

@@ -5,16 +5,16 @@ using SimpleArchitectureMcp.Server.Core.Security;
 namespace SimpleArchitectureMcp.Server.Modules.Confluence;
 
 /// <summary>
-/// Settings-page download: a page as Markdown, the same content <c>confluence_get_page</c> returns. A page that shows
-/// image attachments comes as a zip with the Markdown and an <c>images/</c> folder.
+/// Settings-page download: a page as Markdown, the same content <c>confluence_get_page</c> returns. A page with
+/// attachments comes as a zip with the Markdown and an <c>attachments/</c> folder.
 /// </summary>
 public sealed partial class ConfluenceService
 {
     public async Task<ConversionFile> DownloadPageAsync(string reference, CancellationToken ct)
     {
         var page = await Api.GetPageAsync(ParsePageReference(reference), includeBody: true, ct).ConfigureAwait(false);
-        var export = await ExportMarkdownAsync(page, images: true, ct).ConfigureAwait(false);
-        if (export.Images.Count == 0)
+        var export = await ExportMarkdownAsync(page, attachments: true, ct).ConfigureAwait(false);
+        if (export.Files.Count == 0)
         {
             return ConversionFile.FromMarkdown(page.Title, export.Markdown);
         }
