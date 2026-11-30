@@ -4,11 +4,15 @@ using SimpleArchitectureMcp.Server.Core.Security;
 using SimpleArchitectureMcp.Server.Core.Settings;
 using SimpleArchitectureMcp.Server.Core.Skills;
 using SimpleArchitectureMcp.Server.Core.Telemetry;
-using SimpleArchitectureMcp.Server.Modules.Archi;
-using SimpleArchitectureMcp.Server.Modules.Confluence;
-using SimpleArchitectureMcp.Server.Modules.Jira;
-using SimpleArchitectureMcp.Server.Modules.GitHub;
-using SimpleArchitectureMcp.Server.Modules.Migration;
+using SimpleArchitectureMcp.Server;
+using SimpleArchitectureMcp.Server.Core.Cli;
+
+// `simple-architecture-mcp skill …`: the Skill CLI for coding agents without MCP access (see docs/skills.md). It
+// builds the same module services, runs one command and exits; no web host, no port, no MCP transport.
+if (args is [var first, ..] && string.Equals(first, SkillCli.Verb, StringComparison.OrdinalIgnoreCase))
+{
+    return await SkillCli.RunAsync(args[1..]);
+}
 
 // --stdio: the MCP client starts this process and talks MCP over stdin/stdout (no Node.js bridge needed).
 // The settings page and /health stay on HTTP; stdout carries only protocol messages, logs go to stderr.
@@ -45,8 +49,7 @@ builder.ConfigureLocalKestrel(ownsPort ? port : 0);
 builder.AddDevToolsTelemetry();                                  // OTLP traces/metrics/logs (Aspire dashboard)
 
 // 1) Compose the AOT-safe JSON contexts of all modules.
-var json = DevToolsJson.Compose(ConfluenceJsonContext.Default, JiraJsonContext.Default, GitHubJsonContext.Default,
-    ArchiJsonContext.Default);
+var json = ServerModules.Json();
 builder.Services.ConfigureHttpJsonOptions(o => json.ApplyTo(o.SerializerOptions));
 
 // 2) MCP server over Streamable HTTP. Stateless: tools only, no server-initiated requests, nothing to clean up.
@@ -66,11 +69,7 @@ if (stdio)
 }
 
 // 3) Register modules.
-mcp.AddConfluenceModule(builder.Configuration, json.McpOptions);
-mcp.AddJiraModule(builder.Configuration, json.McpOptions);
-mcp.AddGitHubModule(builder.Configuration, json.McpOptions);
-mcp.AddArchiModule(builder.Configuration, json.McpOptions);
-mcp.AddMigrationModule(builder.Configuration, json.McpOptions); // after Jira and GitHub: uses both
+mcp.AddAllModules(builder.Configuration, json);
 mcp.WithModuleSkills();   // workflow skills (skills/list), each shown only while the tools it needs are
 
 var app = builder.Build();

@@ -63,6 +63,11 @@ jobs:
           init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'
           { echo "$init"; sleep 3; } | SimpleArchitectureMcp__OpenBrowser=false "$bin" --stdio 2>/dev/null | grep -m1 '"serverInfo":{"name":"simple-architecture-mcp"'
           kill $pid
+          # Skill CLI: help on stdout, one JSON object per command, documented exit codes (3 = module not configured).
+          "$bin" skill --help | grep 'Exit codes' >/dev/null
+          "$bin" skill status | grep '"ok":true' >/dev/null
+          set +e; out=$(SimpleArchitectureMcp__OpenBrowser=false "$bin" skill jira search --query x); code=$?; set -e
+          echo "$out"; [ "$code" = 3 ] && echo "$out" | grep -q '"code":"not_configured"'
 
       - name: Package
         shell: bash
@@ -74,6 +79,10 @@ jobs:
             7z a "$GITHUB_WORKSPACE/dist/simple-architecture-mcp-${{ matrix.rid }}.zip" simple-architecture-mcp.exe appsettings.json
           else
             tar -czf "$GITHUB_WORKSPACE/dist/simple-architecture-mcp-${{ matrix.rid }}.tar.gz" simple-architecture-mcp appsettings.json
+          fi
+          # The downloadable Agent Skills (all domains, no machine-specific path), once per release.
+          if [ "${{ matrix.rid }}" = "linux-x64" ]; then
+            ./simple-architecture-mcp skill package --all --out "$GITHUB_WORKSPACE/dist/simple-architecture-mcp-skills.zip"
           fi
 
       - uses: actions/upload-artifact@v5

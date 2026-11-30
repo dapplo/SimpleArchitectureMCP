@@ -17,7 +17,7 @@ internal static class SettingsPage
 main{max-width:640px;margin:0 auto;padding:24px 16px}h1{font-size:22px;margin:0 0 4px}p.sub{color:var(--muted);margin:0 0 16px}
 section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 20px;margin-bottom:16px}
 .tabs{display:flex;gap:4px;margin-bottom:-1px;position:relative;overflow-x:auto}
-.tab{display:flex;align-items:center;white-space:nowrap;gap:7px;padding:8px 11px;border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;background:transparent;color:var(--muted);font-weight:600}
+.tab{display:flex;align-items:center;white-space:nowrap;gap:5px;padding:8px 7px;border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;background:transparent;color:var(--muted);font-weight:600}
 .tab:hover{color:var(--fg)}.tab[aria-selected=true]{background:var(--card);border-color:var(--line);color:var(--fg)}.tab:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 #modules>section{border-top-left-radius:0}#modules .status{margin-bottom:4px}
 h2{font-size:17px;margin:0 0 4px;display:flex;align-items:center;gap:8px}.dot{width:9px;height:9px;border-radius:50%;background:var(--bad)}.dot.on{background:var(--ok)}
@@ -137,6 +137,31 @@ function clientsPanel(info){
   load();
   return sec;
 }
+function skillsPanel(){
+  const pick=$('select',{'aria-label':'Coding agent'}),all=$('input',{type:'checkbox'}),msg=$('span',{className:'msg'}),out=$('div');
+  const install=$('button',{type:'button'},'Install'),dl=$('button',{type:'button',className:'ghost'},'Download .zip');
+  const sec=$('section',{id:'panel-skills',role:'tabpanel','aria-labelledby':'tab-skills'},
+    $('p',{className:'status'},'For coding agents without MCP: each skill runs this program\'s command line (simple-architecture-mcp skill …), and changes nothing without your confirmation.'),
+    $('div',{className:'pick'},pick),out,
+    $('div',{className:'scope',style:'margin-top:8px'},$('label',{},all,'Also skills of modules that aren\'t configured')),
+    $('div',{className:'row',style:'margin-top:8px'},install,dl,msg));
+  let data;
+  const show=()=>{const c=data.clients.find(x=>x.key===pick.value)||data.clients[0],msg2=$('span',{className:'msg'});
+    const list=$('ul',{className:'where'});
+    for(const s of data.skills)list.append($('li',{},$('code',{},s.name),s.active?'':$('span',{className:'badge'},' (module not configured)')));
+    const cc=$('button',{type:'button',className:'ghost'},'Copy');cc.onclick=()=>copy(c.command,msg2);
+    out.replaceChildren($('label',{},'Installs into ',$('code',{},c.folder)),list,$('p',{className:'help'},c.activation),
+      $('label',{},'Or run'),$('div',{className:'pick'},$('pre',{style:'flex:1;margin:0'},c.command),cc),msg2)};
+  install.onclick=async()=>{install.disabled=true;msg.className='msg';msg.textContent='Installing…';
+    try{const r=await call('POST','/api/skills/install',{client:pick.value,all:all.checked});msg.className='msg '+(r.ok&&r.data.ok?'ok':'bad');msg.textContent=r.data.message}
+    finally{install.disabled=false}};
+  dl.onclick=async()=>{const r=await download('/api/skills/download?all='+all.checked);msg.className='msg '+(r.ok?'ok':'bad');msg.textContent=r.ok?r.message+': unzip it into the folder above.':r.message};
+  (async()=>{const r=await call('GET','/api/skills/');if(!r.ok){out.replaceChildren($('p',{className:'msg bad'},r.data.message||'Failed'));return}
+    data=r.data;for(const c of data.clients)pick.append($('option',{value:c.key},c.title));
+    let last;try{last=sessionStorage.getItem('skillClient')}catch{}if(last&&data.clients.some(c=>c.key===last))pick.value=last;show()})();
+  pick.onchange=()=>{try{sessionStorage.setItem('skillClient',pick.value)}catch{}show()};
+  return sec;
+}
 const tabs={};
 function select(name,focus){
   for(const[n,t]of Object.entries(tabs)){const on=n===name;t.setAttribute('aria-selected',on);t.tabIndex=on?0:-1;
@@ -159,6 +184,7 @@ function tab(m){
   for(const m of r.data.modules){bar.append(tab(m));box.append(render(m))}
   let first;try{first=sessionStorage.getItem('mcpTab')}catch{}
   bar.append(tab({name:'clients',label:'MCP clients'}));box.append(clientsPanel(r.data));
+  bar.append(tab({name:'skills',label:'Skills'}));box.append(skillsPanel());
   select(tabs[first]?first:r.data.modules.length?r.data.modules[0].name:'clients');
   document.getElementById('file').textContent='Settings are stored in '+r.data.settingsFile;
 })();
