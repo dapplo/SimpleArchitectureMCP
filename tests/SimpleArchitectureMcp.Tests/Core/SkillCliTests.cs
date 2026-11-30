@@ -2,15 +2,17 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Server;
 using SimpleArchitectureMcp.Server.Core.Cli;
+using SimpleArchitectureMcp.Server.Core.Skills;
 using SimpleArchitectureMcp.Tests.Confluence;
 
 namespace SimpleArchitectureMcp.Tests.Core;
 
-public sealed class SkillCliTests : IDisposable
+public sealed partial class SkillCliTests : IDisposable
 {
     private const string Token = "ghp_test_secret_123456";
 
@@ -221,6 +223,66 @@ public sealed class SkillCliTests : IDisposable
         Assert.Equal(CliExit.ConfirmationRequired, change.Exit);
         var list = SkillCommands.Find("jira", "transition-issue")!;
         Assert.False(list.IsWrite!(CliInvocation.Parse(list, ["--issue-key", "OPS-1"], () => TextReader.Null)));
+    }
+
+    // "- `create-issue --project-key OPS ...`" in a SKILL.md's operation lists.
+    [GeneratedRegex(@"^- `([^`]+)`", RegexOptions.Multiline)]
+    private static partial Regex OperationLine();
+
+    [GeneratedRegex(@"\[[^\]]*\](\.\.\.)?")]
+    private static partial Regex OptionalPart();
+
+    [GeneratedRegex(@"""([^""]*)""|(\S+)")]
+    private static partial Regex ShellWord();
+
+    /// <summary>
+    /// The generated Windows skill, without any wrapper script, names the .exe and its operations. Every documented
+    /// operation, run the way the skill says (the executable's own argument handling, in process), is understood by the
+    /// CLI: no .ps1 file and no shell are involved anywhere on that path.
+    /// </summary>
+    [Fact]
+    public async Task Every_operation_documented_in_a_windows_skill_runs_through_the_executable_alone()
+    {
+        const string exe = @"C:\Program Files\SimpleArchitectureMCP\simple-architecture-mcp.exe";
+        var archi = Path.Combine(_dir, "Archi.exe");
+        await File.WriteAllTextAsync(archi, "", Ct);
+        var settings = new Dictionary<string, string?>
+        {
+            ["Confluence:BaseUrl"] = "https://wiki.example.com", ["Confluence:ApiToken"] = Token, ["Confluence:DiagramApps"] = "drawio",
+            ["Jira:BaseUrl"] = "https://jira.example.com", ["Jira:ApiToken"] = Token,
+            ["GitHub:ApiToken"] = Token, ["GitHub:DefaultRepo"] = "o/r",
+            ["Archi:ExecutablePath"] = archi, ["Archi:OutputDirectory"] = Path.Combine(_dir, "out"),
+        };
+
+        var ran = 0;
+        foreach (var skill in AgentSkillPackages.LoadEmbedded())
+        {
+            var files = AgentSkillPackages.FilesOf(skill, exe, wrappers: false).ToList();
+            Assert.DoesNotContain(files, f => f.Path.EndsWith(".ps1", StringComparison.Ordinal) || f.Path.EndsWith(".sh", StringComparison.Ordinal));
+            var md = Encoding.UTF8.GetString(files.Single(f => f.Path == "SKILL.md").Content);
+            var prefix = $"\"{exe}\" skill {skill.Module} ";
+            Assert.Contains("    " + prefix, md);
+
+            var operations = OperationLine().Matches(md.Split("How to run it:")[0]).Select(m => m.Groups[1].Value).ToList();
+            if (skill.Module == "migration")
+            {
+                operations.Add("migrate-issues --target o/r --issue OPS-1 --limit 5");   // its steps are prose
+            }
+
+            foreach (var operation in operations)
+            {
+                var args = new List<string> { skill.Module };
+                args.AddRange(ShellWord().Matches(OptionalPart().Replace(operation, " ")).Select(t => t.Groups[1].Success ? t.Groups[1].Value : t.Groups[2].Value));
+                var run = await RunAsync(new FakeHttp(new Uri("https://unused/")), settings, null, [.. args]);
+
+                var code = run.Exit == CliExit.Ok ? "ok" : run.Json.GetProperty("error").GetProperty("code").GetString();
+                Assert.True(code is not ("usage" or "internal" or "not_configured" or "unavailable"),
+                    $"{prefix}{operation} -> exit {run.Exit}: {run.Stdout}");
+                ran++;
+            }
+        }
+
+        Assert.True(ran >= 20, $"only {ran} operations found in the skills");
     }
 
     [Fact]

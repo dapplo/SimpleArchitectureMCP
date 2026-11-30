@@ -7,7 +7,7 @@ A lean, locally running [Model Context Protocol](https://modelcontextprotocol.io
 * **Double-click to run**: a built-in settings page (`http://localhost:5180/`) opens on first start; paste your URL and token and the tools switch on without a restart
 * Optional **Aspire 17** AppHost for development, with OpenTelemetry traces, metrics and logs in the Aspire dashboard
 * Integrations: **Atlassian Confluence** and **Jira** (Cloud and Data Center / Server), **GitHub issues** (github.com and GitHub Enterprise) and **ArchiMate diagrams** (PNG export with a local [Archi](https://www.archimatetool.com) install, Open Exchange Format from compact JSON, draw.io diagrams on Confluence pages)
-* **No MCP allowed?** Downloadable [Agent Skills](docs/skills.md) for Claude Code, Codex, Copilot, Cursor and Gemini CLI use a supported command line (`simple-architecture-mcp skill …`) with the same services instead
+* **No MCP allowed?** Downloadable [Agent Skills](docs/skills.md) for Claude Code, Codex, Copilot, Cursor and Gemini CLI run the executable directly (`simple-architecture-mcp skill …`) with the same services instead; no PowerShell or shell script is needed, so they also work where script execution is disabled
 * Vertical feature slices, so further providers plug in without touching the core
 
 ## Documentation
@@ -80,7 +80,7 @@ src/
       Security/                  Loopback-only Kestrel binding, optional API key
       Telemetry/                 OpenTelemetry setup, custom metrics
     Skills/<name>/SKILL.md       Built-in workflow skills served over MCP (embedded in the binary)
-    AgentSkills/<name>/SKILL.md  Downloadable Agent Skills (one per domain) + _scripts/run.sh|ps1 wrapper template
+    AgentSkills/<name>/SKILL.md  Downloadable Agent Skills (one per domain), _shared/execution.md (rules in every skill), _scripts/ (optional wrappers)
     ServerModules.cs             The module list shared by the MCP server and the Skill CLI
     Modules/Confluence/          The Confluence vertical slice
       ConfluenceModule.cs        AddConfluenceModule(): conditional registration

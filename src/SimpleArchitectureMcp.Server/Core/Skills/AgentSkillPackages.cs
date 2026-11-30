@@ -5,7 +5,8 @@ using System.Text;
 namespace SimpleArchitectureMcp.Server.Core.Skills;
 
 /// <summary>A file of a downloadable Agent Skill, relative to the skill's folder (e.g. <c>scripts/run.sh</c>).</summary>
-public sealed record AgentSkillFile(string Path, byte[] Content, bool Executable = false);
+/// <param name="Wrapper">An optional convenience wrapper script (<c>scripts/run.sh</c>, <c>run.ps1</c>); the skill works without it.</param>
+public sealed record AgentSkillFile(string Path, byte[] Content, bool Executable = false, bool Wrapper = false);
 
 /// <summary>
 /// A downloadable Agent Skill (agentskills.io format) for coding agents without MCP access: a <c>SKILL.md</c> and a
@@ -31,7 +32,17 @@ public static class AgentSkillPackages
     /// <summary>Every SKILL.md of ours carries this, so an install only ever replaces folders it wrote.</summary>
     public const string Marker = "simple-architecture-mcp";
 
+    /// <summary>Text blocks shared by every SKILL.md (<c>_shared/execution.md</c> → <c>__EXECUTION__</c>); not copied as files.</summary>
+    public const string SharedFolder = "_shared";
+
+    /// <summary>The program to run, filled in per package: the executable's real path, or <c>simple-architecture-mcp</c> on PATH.</summary>
+    public const string CommandPlaceholder = "__COMMAND__";
+
+    /// <summary>The name to call when no path is known (release zip): found on PATH.</summary>
+    public const string DefaultCommand = "simple-architecture-mcp";
+
     private const string DomainPlaceholder = "__DOMAIN__";
+    private const string ExecutionPlaceholder = "__EXECUTION__";
 
     public static IReadOnlyList<AgentSkill> LoadEmbedded() => Load(typeof(AgentSkillPackages).Assembly);
 
@@ -59,7 +70,10 @@ public static class AgentSkillPackages
             files.Add(new AgentSkillFile(path[(slash + 1)..], buffer.ToArray()));
         }
 
-        var scripts = byFolder.Remove(ScriptsFolder, out var shared) ? shared : [];
+        var scripts = byFolder.Remove(ScriptsFolder, out var wrappers) ? wrappers : [];
+        var execution = byFolder.Remove(SharedFolder, out var shared) && shared.FirstOrDefault(f => f.Path == "execution.md") is { } block
+            ? Encoding.UTF8.GetString(block.Content).Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd()
+            : string.Empty;
         var skills = new List<AgentSkill>();
         foreach (var (folder, files) in byFolder)
         {
@@ -67,7 +81,9 @@ public static class AgentSkillPackages
             var front = FrontMatter(Encoding.UTF8.GetString(skillMd.Content));
             var name = front.GetValueOrDefault("name") ?? folder;
             var module = front.GetValueOrDefault("metadata.module") ?? throw new InvalidDataException($"Agent skill {folder} has no metadata.module.");
-            var all = new List<AgentSkillFile>(files);
+            var all = files.Select(f => f.Path == "SKILL.md"
+                ? f with { Content = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(f.Content).Replace(ExecutionPlaceholder, execution, StringComparison.Ordinal)) }
+                : f).ToList();
             foreach (var script in scripts)
             {
                 var text = Encoding.UTF8.GetString(script.Content).Replace(DomainPlaceholder, module, StringComparison.Ordinal);
@@ -76,7 +92,7 @@ public static class AgentSkillPackages
                     text = text.Replace("\r\n", "\n", StringComparison.Ordinal);   // a Windows checkout must not break sh
                 }
 
-                all.Add(new AgentSkillFile("scripts/" + script.Path, Encoding.UTF8.GetBytes(text), script.Path.EndsWith(".sh", StringComparison.Ordinal)));
+                all.Add(new AgentSkillFile("scripts/" + script.Path, Encoding.UTF8.GetBytes(text), script.Path.EndsWith(".sh", StringComparison.Ordinal), Wrapper: true));
             }
 
             skills.Add(new AgentSkill(name, front.GetValueOrDefault("description") ?? string.Empty, module, all));
@@ -132,19 +148,45 @@ public static class AgentSkillPackages
         return result;
     }
 
-    /// <summary>The files of <paramref name="skill"/>, plus <see cref="ExecutableFile"/> when <paramref name="executable"/> is given.</summary>
-    public static IEnumerable<AgentSkillFile> FilesOf(AgentSkill skill, string? executable) =>
-        executable is null ? skill.Files : [.. skill.Files, new AgentSkillFile(ExecutableFile, Encoding.UTF8.GetBytes(executable + "\n"))];
+    /// <summary>
+    /// The files of <paramref name="skill"/> as they are written out: SKILL.md names the executable to run directly
+    /// (<paramref name="executable"/>, or <see cref="DefaultCommand"/> on PATH); the optional wrappers and
+    /// <see cref="ExecutableFile"/> (for them) only when <paramref name="wrappers"/> is set.
+    /// </summary>
+    public static IEnumerable<AgentSkillFile> FilesOf(AgentSkill skill, string? executable, bool wrappers = true)
+    {
+        var command = Command(executable);
+        foreach (var file in skill.Files)
+        {
+            if (file.Path == "SKILL.md")
+            {
+                yield return file with { Content = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(file.Content).Replace(CommandPlaceholder, command, StringComparison.Ordinal)) };
+            }
+            else if (wrappers || !file.Wrapper)
+            {
+                yield return file;
+            }
+        }
+
+        if (wrappers && executable is not null)
+        {
+            yield return new AgentSkillFile(ExecutableFile, Encoding.UTF8.GetBytes(executable + "\n"), Wrapper: true);
+        }
+    }
+
+    /// <summary>How SKILL.md writes the program: a bare path, or a quoted one when it contains spaces (<c>"C:\Program Files\…\simple-architecture-mcp.exe"</c>).</summary>
+    public static string Command(string? executable) =>
+        executable is null ? DefaultCommand : executable.Contains(' ', StringComparison.Ordinal) ? $"\"{executable}\"" : executable;
 
     /// <summary>A zip with one top-level folder per skill, as clients and claude.ai-style uploads expect.</summary>
-    public static byte[] Zip(IEnumerable<AgentSkill> skills, string? executable)
+    public static byte[] Zip(IEnumerable<AgentSkill> skills, string? executable, bool wrappers = true)
     {
         using var buffer = new MemoryStream();
         using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
         {
             foreach (var skill in skills)
             {
-                foreach (var file in FilesOf(skill, executable))
+                foreach (var file in FilesOf(skill, executable, wrappers))
                 {
                     var entry = zip.CreateEntry($"{skill.Name}/{file.Path}", CompressionLevel.Optimal);
                     // Unix mode in the high 16 bits: unzip and most tools then keep run.sh executable.
@@ -163,7 +205,7 @@ public static class AgentSkillPackages
     /// SKILL.md is one of ours (or <paramref name="force"/>), so an unrelated skill of the same name is never lost.
     /// </summary>
     /// <returns>One line per skill: installed or updated, and where.</returns>
-    public static IReadOnlyList<string> Install(IEnumerable<AgentSkill> skills, string root, string? executable, bool force)
+    public static IReadOnlyList<string> Install(IEnumerable<AgentSkill> skills, string root, string? executable, bool force, bool wrappers = true)
     {
         var lines = new List<string>();
         var full = Path.GetFullPath(root);
@@ -196,7 +238,7 @@ public static class AgentSkillPackages
                 }
             }
 
-            foreach (var file in FilesOf(skill, executable))
+            foreach (var file in FilesOf(skill, executable, wrappers))
             {
                 var path = Path.Combine(folder, file.Path.Replace('/', Path.DirectorySeparatorChar));
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);

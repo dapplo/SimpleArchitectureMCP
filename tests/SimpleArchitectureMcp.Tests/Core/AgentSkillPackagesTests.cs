@@ -111,6 +111,54 @@ public sealed partial class AgentSkillPackagesTests : IDisposable
         Assert.Equal(0b111_101_101, (sh.ExternalAttributes >> 16) & 0x1FF);
     }
 
+    private const string WindowsExe = @"C:\Program Files\SimpleArchitectureMCP\simple-architecture-mcp.exe";
+
+    [Fact]
+    public void Windows_skill_without_wrappers_runs_the_executable_directly()
+    {
+        foreach (var skill in AgentSkillPackages.LoadEmbedded())
+        {
+            var files = AgentSkillPackages.FilesOf(skill, WindowsExe, wrappers: false).ToList();
+            var md = Encoding.UTF8.GetString(files.Single(f => f.Path == "SKILL.md").Content);
+
+            Assert.Equal(["SKILL.md"], files.Select(f => f.Path));   // no .ps1, no .sh, nothing to execute but the exe
+            Assert.Contains($"\"{WindowsExe}\" skill {skill.Module} ", md);
+            Assert.DoesNotContain("__", md);
+            Assert.DoesNotMatch(@"(?m)^\s*(\./)?scripts/run\.(ps1|sh)", md);   // never the primary path
+            Assert.Contains("optional wrappers", md);
+            Assert.Contains("Never change the PowerShell ExecutionPolicy", md);
+            Assert.Contains("never run PowerShell with `-ExecutionPolicy Bypass`", md);
+            Assert.Contains("Don't switch to another shell", md);
+            Assert.Contains("If running programs isn't allowed here at all, stop and tell the user", md);
+        }
+    }
+
+    [Fact]
+    public void Release_skill_calls_the_program_on_path_and_wrappers_stay_optional()
+    {
+        foreach (var skill in AgentSkillPackages.LoadEmbedded())
+        {
+            var files = AgentSkillPackages.FilesOf(skill, null).ToList();
+            var md = Encoding.UTF8.GetString(files.Single(f => f.Path == "SKILL.md").Content);
+
+            Assert.Contains($"    simple-architecture-mcp skill {skill.Module} ", md);
+            Assert.All(files.Where(f => f.Path.StartsWith("scripts/", StringComparison.Ordinal)), f => Assert.True(f.Wrapper));
+            Assert.Contains("OPTIONAL", Encoding.UTF8.GetString(files.Single(f => f.Path == "scripts/run.ps1").Content));
+        }
+
+        Assert.Equal("/opt/sam/simple-architecture-mcp", AgentSkillPackages.Command("/opt/sam/simple-architecture-mcp"));
+    }
+
+    [Fact]
+    public void Install_without_wrappers_writes_no_scripts()
+    {
+        AgentSkillPackages.Install(AgentSkillPackages.LoadEmbedded(), _dir, WindowsExe, force: false, wrappers: false);
+
+        Assert.Empty(Directory.GetFiles(_dir, "*.ps1", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(_dir, "*.sh", SearchOption.AllDirectories));
+        Assert.Contains(WindowsExe, File.ReadAllText(Path.Combine(_dir, "simple-architecture-jira", "SKILL.md")));
+    }
+
     [Fact]
     public void Client_folders_are_under_home_or_the_project()
     {

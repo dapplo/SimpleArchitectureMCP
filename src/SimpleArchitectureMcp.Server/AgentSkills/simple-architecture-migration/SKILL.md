@@ -1,14 +1,17 @@
 ---
 name: simple-architecture-migration
 description: Copy issues between Jira and GitHub (comments, labels, status, assignees, attachments) with the local simple-architecture-mcp CLI, safely and resumably. Use when asked to migrate, copy or move issues between Jira and GitHub.
-compatibility: Needs simple-architecture-mcp on this computer with Jira and GitHub configured on its settings page. Runs scripts/run.sh (sh) or scripts/run.ps1 (PowerShell).
+compatibility: Needs the simple-architecture-mcp executable on this computer with Jira and GitHub configured on its settings page. Runs it directly; no PowerShell or shell script needed.
 metadata:
   module: migration
   publisher: simple-architecture-mcp
 ---
 # Jira <-> GitHub migration via simple-architecture-mcp
 
-Run `scripts/run.sh migrate-issues [--option value]...` from this skill's folder (Windows PowerShell: `scripts/run.ps1`).
+Run the simple-architecture-mcp executable directly:
+
+    __COMMAND__ skill migration migrate-issues [--option value]...
+
 stdout is one JSON object: `{"ok":true,"result":"..."}`, or `{"ok":false,"error":{"code","message"},"preview":"..."}`.
 Exit codes: 0 ok, 2 bad arguments, 3 not configured, 4 needs `--confirm`, 5 Jira or GitHub failed.
 
@@ -24,3 +27,5 @@ The copy runs inside simple-architecture-mcp. Never read issues yourself to recr
 5. Errors: rerun the same command. Copied issues are skipped, so a rerun resumes and never duplicates.
 
 Don't edit the migration record file, and don't delete created issues without asking.
+
+__EXECUTION__

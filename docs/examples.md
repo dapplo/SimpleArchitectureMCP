@@ -95,7 +95,7 @@ These combine providers in one conversation. They are where a local server pays 
 With the [Agent Skills](skills.md) installed, the same prompts work in agents that can't use MCP. The agent runs the skill's wrapper instead of a tool. Writes show you a preview first:
 
 > "Create a Jira bug in OPS for the login timeout we just found, assigned to me."
-> → `scripts/run.sh create-issue --project-key OPS --summary "Login times out" --issue-type Bug --assignee me` returns a preview and exit code 4; the agent shows it, you say yes, and it runs again with `--confirm`.
+> → `simple-architecture-mcp skill jira create-issue --project-key OPS --summary "Login times out" --issue-type Bug --assignee me` returns a preview and exit code 4; the agent shows it, you say yes, and it runs again with `--confirm`.
 
 ## Keep it cheap
 

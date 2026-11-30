@@ -143,7 +143,7 @@ Basic issue work only: search, read, create, edit, close/reopen, comment, labels
 The downloadable [Agent Skills](skills.md) trade the tool list for skill descriptions:
 
 * **Fixed cost.** An agent keeps only each installed skill's name and description in context: 210–250 characters, about 60 tokens per skill, about 300 tokens for all five. That is less than any single module's tool schemas, and only skills of configured modules are installed.
-* **When a skill is used,** its `SKILL.md` is read once: 1.9–2.5 KB, about 500–630 tokens.
+* **When a skill is used,** its `SKILL.md` is read once: 2.7–3.4 KB, about 700–850 tokens.
 * **Per call,** the result is the same compact text as the MCP tool, plus a JSON envelope of about 40 characters. The agent writes the command line itself (a few dozen output tokens), but no headers, endpoints or `jq` filters, and it never sees the token.
 
 ## Compared with no tool at all
