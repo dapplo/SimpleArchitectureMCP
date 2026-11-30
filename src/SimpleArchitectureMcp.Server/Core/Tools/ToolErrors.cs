@@ -10,6 +10,9 @@ namespace SimpleArchitectureMcp.Server.Core.Tools;
 /// <summary>Marks an exception whose message is written for the model: short, actionable, no secrets.</summary>
 public interface IToolError;
 
+/// <summary>A tool error saying that a module is not (validly) configured; the CLI maps it to its own exit code.</summary>
+public interface INotConfiguredError : IToolError;
+
 /// <summary>
 /// One error policy for every tool. Expected failures (bad input, API errors, timeouts, unreachable hosts, unexpected
 /// responses) become a short tool error the model can act on. Anything else is left to the MCP SDK, which logs it and

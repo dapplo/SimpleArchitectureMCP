@@ -46,4 +46,4 @@ public sealed class JiraConnection : IDisposable
 }
 
 public sealed class JiraNotConfiguredException(string reason)
-    : InvalidOperationException($"Jira is not configured ({reason}). Open the simple-architecture-mcp settings page."), Core.Tools.IToolError;
+    : InvalidOperationException($"Jira is not configured ({reason}). Open the simple-architecture-mcp settings page."), Core.Tools.INotConfiguredError;

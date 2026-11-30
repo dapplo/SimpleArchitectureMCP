@@ -2,6 +2,8 @@
 
 > **Easiest:** open the settings page (`http://localhost:5180/`) and pick the **MCP clients** tab. Choose your client, HTTP or stdio, and optionally which tools it gets; the page shows the finished config with this machine's real port and binary path, a **Download** button, and the exact folder the file goes in. It also tells you when that file exists already, so you merge the entry instead of replacing your other servers. The sections below explain the same configs by hand.
 
+> **MCP turned off where you work?** Coding agents can use simple-architecture-mcp through downloadable Agent Skills and its command line instead: see [skills.md](skills.md).
+
 There are two ways to connect a client:
 
 | | **HTTP** (default) | **stdio** (`--stdio`) |

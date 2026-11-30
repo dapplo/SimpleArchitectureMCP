@@ -7,6 +7,7 @@ A lean, locally running [Model Context Protocol](https://modelcontextprotocol.io
 * **Double-click to run**: a built-in settings page (`http://localhost:5180/`) opens on first start; paste your URL and token and the tools switch on without a restart
 * Optional **Aspire 17** AppHost for development, with OpenTelemetry traces, metrics and logs in the Aspire dashboard
 * Integrations: **Atlassian Confluence** and **Jira** (Cloud and Data Center / Server), **GitHub issues** (github.com and GitHub Enterprise) and **ArchiMate diagrams** (PNG export with a local [Archi](https://www.archimatetool.com) install, Open Exchange Format from compact JSON, draw.io diagrams on Confluence pages)
+* **No MCP allowed?** Downloadable [Agent Skills](docs/skills.md) for Claude Code, Codex, Copilot, Cursor and Gemini CLI use a supported command line (`simple-architecture-mcp skill …`) with the same services instead
 * Vertical feature slices, so further providers plug in without touching the core
 
 ## Documentation
@@ -15,6 +16,7 @@ A lean, locally running [Model Context Protocol](https://modelcontextprotocol.io
 * [What you can do with it](docs/examples.md): example prompts and cross-tool workflows
 * [Aspire](docs/aspire.md): dashboard, telemetry, parameters, and the Aspire MCP server for coding agents
 * [Token savings](docs/token-savings.md): measurements and why they matter
+* [Agent Skills without MCP](docs/skills.md): install the skills, the `skill` command line, its JSON output, exit codes and policy switch
 
 ## Why it is cheap on tokens
 
@@ -72,11 +74,14 @@ src/
       Json/                      DevToolsJson: combines module JsonSerializerContexts (TypeInfoResolverChain)
       Markdown/                  Shared Markdown parser (AST) used by provider emitters
       Modules/                   ModuleRegistry (enabled/disabled modules, /health)
-      Skills/                    ModuleSkills: serves Skills/ over the MCP Skills extension
+      Skills/                    ModuleSkills: serves Skills/ over the MCP Skills extension; AgentSkillPackages/Clients: downloadable skills
+      Cli/                       SkillCli: `simple-architecture-mcp skill …`, the command line the Agent Skills call
       Tools/                     ToolErrors: one error policy for every tool (short messages, no stack traces)
       Security/                  Loopback-only Kestrel binding, optional API key
       Telemetry/                 OpenTelemetry setup, custom metrics
-    Skills/<name>/SKILL.md       Built-in workflow skills (embedded in the binary)
+    Skills/<name>/SKILL.md       Built-in workflow skills served over MCP (embedded in the binary)
+    AgentSkills/<name>/SKILL.md  Downloadable Agent Skills (one per domain) + _scripts/run.sh|ps1 wrapper template
+    ServerModules.cs             The module list shared by the MCP server and the Skill CLI
     Modules/Confluence/          The Confluence vertical slice
       ConfluenceModule.cs        AddConfluenceModule(): conditional registration
       ConfluenceOptions.cs       Options, deployment auto-detection, auth
@@ -311,6 +316,8 @@ A skill follows the endpoint's scope: `/mcp/jira` or `/mcp/readonly` doesn't lis
 
 Client support: VS Code 1.147+ with `chat.agentHost.mcpSkills.enabled`; skills then show up as slash commands. Clients without the extension ignore it.
 
+These skills need MCP. For agents that can't use MCP there are separate, downloadable **Agent Skills** that call the `simple-architecture-mcp skill …` command line instead; see [docs/skills.md](docs/skills.md).
+
 To add a skill, create `src/SimpleArchitectureMcp.Server/Skills/<name>/SKILL.md` with `name`, `description` and `metadata.requires` (space-separated tool names) in its front matter. Files next to it are served too. Keep it short: it is read into the context when used.
 
 ## Configuration
@@ -329,6 +336,7 @@ To add a skill, create `src/SimpleArchitectureMcp.Server/Skills/<name>/SKILL.md`
 | `SimpleArchitectureMcp:OpenBrowser` | `false` stops the settings page from opening on first start |
 | `SimpleArchitectureMcp:SettingsFile` | Override the per-user settings file path |
 | `SimpleArchitectureMcp:AllowRemote` | `true` binds all interfaces and requires `McpAuth:ApiKey` (the server refuses to start without one). Default: loopback only (`127.0.0.1` and `::1`) |
+| `SimpleArchitectureMcp:SkillCli` | `on` (default), `readonly` or `off`: the `skill` command line for Agent Skills ([docs/skills.md](docs/skills.md#policy)) |
 | `McpAuth:ApiKey` (`McpAuth__ApiKey`) | If set, `/mcp` requires `Authorization: Bearer <key>` or `X-API-Key` (`/health` stays open) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Enables OTLP export (Aspire sets it automatically) |
 
@@ -360,7 +368,7 @@ Native AOT cannot cross-compile between operating systems, so publish each RID o
 dotnet publish src/SimpleArchitectureMcp.Server -c Release -r win-x64 -o artifacts/publish/win-x64 -p:PublishAot=false
 ```
 
-CI (`.github/workflows/build.yml`) builds, tests, publishes and smoke-tests the AOT binary on `linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64` and `osx-x64`. Each run uploads `simple-architecture-mcp-<rid>.tar.gz` / `.zip` as an artifact. Every push to `main` also publishes them as an automatic GitHub **pre-release** (`v0.1.<run>-preview`). Pushing a `v*` tag publishes a regular release.
+CI (`.github/workflows/build.yml`) builds, tests, publishes and smoke-tests the AOT binary (HTTP, stdio and the `skill` command line) on `linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64` and `osx-x64`. Each run uploads `simple-architecture-mcp-<rid>.tar.gz` / `.zip` as an artifact, plus `simple-architecture-mcp-skills.zip` (all Agent Skills). Every push to `main` also publishes them as an automatic GitHub **pre-release** (`v0.1.<run>-preview`). Pushing a `v*` tag publishes a regular release.
 
 Run the binary directly:
 

@@ -1,0 +1,115 @@
+# Agent Skills without MCP
+
+Some coding agents can't connect to an MCP server, for example because an organization turned MCP off. simple-architecture-mcp therefore also ships **downloadable Agent Skills**. They use a supported command-line interface of the same program instead of MCP:
+
+```
+coding agent → installed skill (SKILL.md) → scripts/run.sh or run.ps1 → simple-architecture-mcp skill <domain> <command> → the same services as the MCP tools → Confluence, Jira, GitHub, Archi
+```
+
+* **No MCP involved.** The skill runs a normal program on your computer, the way an agent runs `git` or `npm`. It is not an MCP client or proxy, and it doesn't start or talk to the server.
+* **Same behavior as the tools.** Every command calls the same service as its MCP tool, with the same compact output, validation, path guards and version handling. A command works exactly when its tool would be listed.
+* **Credentials stay in simple-architecture-mcp.** The CLI reads them from your settings (the settings page, the environment or `appsettings.json`). A skill holds no tokens; the only thing installed with it is the path of the executable.
+* **Writes need your OK.** A command that changes Jira, Confluence or GitHub does nothing without `--confirm`. Instead it exits with code 4 and prints a preview. The skills tell the agent to show you that preview and ask first.
+
+> **Not a way around a policy.** If your organization turned off MCP *because* it doesn't want AI agents to reach these systems, this doesn't change that; ask first. An administrator can switch the interface off or to read-only with `SimpleArchitectureMcp:SkillCli` (see [Policy](#policy)).
+
+## Install
+
+1. Configure the modules you need on the settings page (`http://localhost:5180/`), as for MCP.
+2. Install the skills for your agent, in one of these ways:
+   * **Settings page → Skills tab:** pick your agent and click **Install**, or **Download .zip** and unzip it into the folder shown.
+   * **Command line:** `simple-architecture-mcp skill install --client claude-code` (add `--scope project` to install into the current repository instead of your user folder).
+   * **Release download:** `simple-architecture-mcp-skills.zip` from the [releases](../../../releases). Unzip it into your agent's skills folder and put `simple-architecture-mcp` on your `PATH` (or set `SIMPLE_ARCHITECTURE_MCP` to its full path).
+3. Start a new agent session so it picks up the skills.
+
+Only the skills of **configured** modules are installed, so unused ones cost nothing; `--all` (or the checkbox on the page) installs all of them. Installing again updates the skills. A folder of the same name that isn't one of ours is never replaced (unless you pass `--force`).
+
+### Where each agent reads skills
+
+Agents follow the same [Agent Skills](https://agentskills.io) format (a folder with `SKILL.md`, here plus `scripts/`), but read it from different places and start skills differently.
+
+| `--client` | Agent | User folder | Project folder | How a skill starts |
+| --- | --- | --- | --- | --- |
+| `claude-code` | Claude Code | `~/.claude/skills` | `.claude/skills` | Automatically by description, or `/simple-architecture-jira` |
+| `codex` | OpenAI Codex | `~/.agents/skills` | `.agents/skills` | Automatically, or `$simple-architecture-jira`; `/skills` lists them |
+| `copilot` | GitHub Copilot (VS Code agent mode, Copilot CLI) | `~/.copilot/skills` | `.github/skills` | Automatically in agent mode; `/` in chat |
+| `cursor` | Cursor | `~/.cursor/skills` | `.cursor/skills` | Automatically in Agent chat; `/` |
+| `gemini` | Gemini CLI | `~/.gemini/skills` | `.gemini/skills` | The model asks to activate it and you approve |
+| `agents` | Others that read `.agents/skills` | `~/.agents/skills` | `.agents/skills` | Codex, Copilot, Cursor and Gemini CLI read this one too |
+
+These folders come from the agents' documentation as of November 2026 and haven't all been tested with each agent yet; they move now and then. **Claude Desktop and claude.ai** run uploaded skills in a cloud sandbox that can't start a program on your computer, so these skills don't work there; use MCP (see [clients.md](clients.md)).
+
+The wrapper looks for the program in this order: the `SIMPLE_ARCHITECTURE_MCP` environment variable, the path in `scripts/executable.txt` (written by **Install** and the page's download), then `simple-architecture-mcp` on `PATH`. `run.sh` needs a POSIX shell (Linux, macOS, Git Bash; Claude Code on Windows uses Git Bash). `run.ps1` is for PowerShell and sets UTF-8 console encoding.
+
+## The skills
+
+One skill per domain, so an agent loads only what the task needs, and each wrapper can only reach its own domain.
+
+| Skill | Commands |
+| --- | --- |
+| `simple-architecture-confluence` | `search`, `get-page`, `get-children`, `export-page`; writes: `create-page`, `update-page`, `append-page`, `add-drawio` |
+| `simple-architecture-jira` | `search`, `get-issue`, `transition-issue` (lists transitions); writes: `create-issue`, `update-issue`, `transition-issue --transition`, `comment`, `attach-file` |
+| `simple-architecture-github` | `search`, `get-issue`, `list-labels`; writes: `create-issue`, `update-issue`, `comment` |
+| `simple-architecture-archi` | `create-model`, `render-model`, `convert-model --to drawio\|xml\|archimate` (local files only) |
+| `simple-architecture-migration` | `migrate-issues` (the preview is the dry run) |
+
+Each `SKILL.md` is about 2 KB. Agents load only the name and description (about 60 tokens per skill) until the skill is used.
+
+## The command-line interface
+
+```
+simple-architecture-mcp skill <domain> <command> [--option value]... [--confirm] [--output json|markdown] [--verbose]
+simple-architecture-mcp skill [<domain> [<command>]] --help
+simple-architecture-mcp skill status | install | package
+```
+
+**Arguments.** `--name value` or `--name=value`. Repeat list options (`--label a --label b`). Booleans: `--overwrite`, `--overwrite=false`, `--no-render`. Long text (`--body`, `--description`, `--comment`, `--model`) can come inline, from stdin (`--body -`) or from a UTF-8 file (`--body-file page.md`). Files in hidden or AppData folders are refused, as for `jira_attach_file`. Unknown options and stray arguments are errors, so a typo never changes what a write does. Names follow the MCP tool parameters in kebab case, and are stable: new options may be added, existing ones are not renamed.
+
+**Output.** stdout carries exactly one UTF-8 JSON object (no BOM). Logs go to stderr (warnings only, everything with `--verbose`).
+
+```json
+{"v":1,"ok":true,"command":"jira search","result":"OPS-7 | Bug | Open | @amy | 2026-11-20 | Login fails\n..."}
+{"v":1,"ok":false,"command":"jira create-issue","error":{"code":"confirmation_required","message":"Nothing was changed. ..."},"preview":"Would run jira create-issue\n  --project-key OPS\n  --summary Login fails"}
+```
+
+`result` is the same compact text the MCP tool returns: lines per hit for searches, front matter plus Markdown for single items, one confirmation line for writes. `--output markdown` prints only that text (or the preview), with errors on stderr. `v` is the envelope version; it changes only if fields are removed or change meaning.
+
+| Exit code | `error.code` | Meaning |
+| --- | --- | --- |
+| 0 | | Success |
+| 1 | `internal` | A bug; `--verbose` prints details to stderr |
+| 2 | `usage`, `invalid_input` | Wrong arguments, or input the service rejected (bad key, missing file, invalid model) |
+| 3 | `not_configured`, `unavailable`, `disabled` | Module not set up, remote app missing (draw.io), or turned off by policy |
+| 4 | `confirmation_required` | A write without `--confirm`; nothing was changed; see `preview` |
+| 5 | `remote_error`, `timeout` | Confluence, Jira, GitHub or Archi failed or didn't answer |
+| 130 | `cancelled` | Ctrl+C |
+
+**Secrets.** Error messages are the same short sentences the MCP tools use. On top of that, every configured token, API key and the Basic credentials made from them are replaced by `[redacted]` in stdout and stderr, so not even a remote error that echoes a header can leak one. Stack traces appear only with `--verbose`.
+
+**Writes and `--confirm`.** These commands write: Confluence `create-page`, `update-page`, `append-page` and `add-drawio`; Jira `create-issue`, `update-issue`, `transition-issue --transition`, `comment` and `attach-file`; GitHub `create-issue`, `update-issue` and `comment`; and `migrate-issues` without `--dry-run`. Without `--confirm`, they exit with 4 and a preview: the command and its arguments, and for `migrate-issues` the dry run. The local commands (`export-page`, Archi) don't need `--confirm`, because they never replace a file that simple-architecture-mcp didn't write unless you pass `--overwrite`. `--confirm` guards against accidents and prompt-injected text. It doesn't stop an agent that is determined to misuse it; your agent's own approval prompt for shell commands is the second guard.
+
+## Policy
+
+`SimpleArchitectureMcp:SkillCli` (environment variable `SimpleArchitectureMcp__SkillCli`, or `appsettings.json` next to the executable):
+
+| Value | Effect |
+| --- | --- |
+| `on` (default) | All commands |
+| `readonly` | Writes are refused with exit code 3 (`disabled`) |
+| `off` | Every command is refused with exit code 3 (`disabled`) |
+
+The CLI reads `appsettings.json` only from the executable's folder, never from the agent's working directory, so a cloned repository can't redirect your tokens to another host.
+
+## Examples
+
+```sh
+scripts/run.sh search --query "project = OPS AND status = Open" --limit 10      # in the Jira skill's folder
+simple-architecture-mcp skill jira get-issue --issue-key OPS-7 --comments 3
+simple-architecture-mcp skill confluence export-page --page-id 123456 --save-to ./docs/
+simple-architecture-mcp skill github create-issue --repo o/r --title "Flaky test" --body-file note.md            # exit 4: preview
+simple-architecture-mcp skill github create-issue --repo o/r --title "Flaky test" --body-file note.md --confirm  # creates it
+simple-architecture-mcp skill archi create-model --model-file shop.json
+simple-architecture-mcp skill migration migrate-issues --target o/r --query "project = OPS" --limit 5           # exit 4: dry run as preview
+```
+
+The design and its open questions are in [design/agent-skills-cli.md](design/agent-skills-cli.md).

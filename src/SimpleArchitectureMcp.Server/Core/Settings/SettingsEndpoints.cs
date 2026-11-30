@@ -52,6 +52,8 @@ public static class SettingsEndpoints
                 return Results.Ok(ClientConfigs.Build(ctx, transport ?? ClientConfigs.Http, tools));
             });
 
+        app.MapSkills();   // "Agent Skills" tab: downloadable skills for agents without MCP
+
         api.MapGet("/", (IServiceProvider sp) =>
             new ModulesView(mcpUrl, store.FilePath, registry.Modules.Select(m => View(m, config, sp)).ToList()));
 

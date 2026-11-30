@@ -371,4 +371,4 @@ public sealed partial class ArchiService : IDisposable
 public class ArchiException(string message) : InvalidOperationException(message), Core.Tools.IToolError;
 
 public sealed class ArchiNotConfiguredException(string reason)
-    : ArchiException($"Archi is not configured ({reason}). Open the simple-architecture-mcp settings page.");
+    : ArchiException($"Archi is not configured ({reason}). Open the simple-architecture-mcp settings page."), Core.Tools.INotConfiguredError;

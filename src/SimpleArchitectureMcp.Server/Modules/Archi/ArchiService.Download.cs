@@ -64,4 +64,24 @@ public sealed partial class ArchiService
             : new ConversionFile(name + ".xml", "application/xml",
                 Encoding.UTF8.GetBytes(await ReadExchangeXmlAsync(input, cancellationToken).ConfigureAwait(false)));
     }
+
+    /// <summary>
+    /// Writes the model in the other format (exchange <c>.xml</c> ⇄ <c>.archimate</c>) to <paramref name="path"/> or the
+    /// output folder, with the same path and overwrite guards as <see cref="ToDrawioAsync(string, string[], string, bool, CancellationToken)"/>.
+    /// </summary>
+    /// <returns>The written file and its size.</returns>
+    public async Task<string> ConvertFormatAsync(string model, string? path, bool overwrite, CancellationToken cancellationToken)
+    {
+        var options = Require().Options;
+        var converted = await DownloadOtherFormatAsync(model, cancellationToken).ConfigureAwait(false);
+        var extension = Path.GetExtension(converted.FileName);
+        var file = string.IsNullOrWhiteSpace(path)
+            ? Path.Combine(options.OutputPath, converted.FileName)
+            : ArchiPaths.ValidateOutput(path, options.OutputPath, extension);
+        Core.Security.LocalSavePath.EnsureMayReplace(file, overwrite,
+            head => extension == ".xml" ? IsExchangeModel(head) : head.Contains("archimate:model", StringComparison.Ordinal), options.OutputPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await File.WriteAllBytesAsync(file, converted.Content, cancellationToken).ConfigureAwait(false);
+        return $"{file} ({Math.Max(1, converted.Content.Length / 1024)} KB)";
+    }
 }

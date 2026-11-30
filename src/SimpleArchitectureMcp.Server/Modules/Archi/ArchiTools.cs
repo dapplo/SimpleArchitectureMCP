@@ -70,12 +70,7 @@ public sealed class ArchiTools(ArchiService archi)
     private static async Task<CallToolResult> Result(StringBuilder text, IReadOnlyList<ArchiService.RenderedView> rendered, bool inline,
         CancellationToken cancellationToken)
     {
-        foreach (var v in rendered)
-        {
-            text.Append(v.Name).Append(" | ").Append(v.Path).Append(" | ").Append(v.Width).Append('x').Append(v.Height).AppendLine();
-        }
-
-        var content = new List<ContentBlock> { new TextContentBlock { Text = text.ToString().TrimEnd() } };
+        var content = new List<ContentBlock> { new TextContentBlock { Text = AppendViews(text, rendered) } };
         if (inline)
         {
             foreach (var v in rendered.Take(MaxInlineImages))
@@ -86,5 +81,16 @@ public sealed class ArchiTools(ArchiService archi)
         }
 
         return new CallToolResult { Content = content };
+    }
+
+    /// <summary>One <c>view | png path | WxH</c> line per rendered view (shared with the Skill CLI).</summary>
+    internal static string AppendViews(StringBuilder text, IReadOnlyList<ArchiService.RenderedView> rendered)
+    {
+        foreach (var v in rendered)
+        {
+            text.Append(v.Name).Append(" | ").Append(v.Path).Append(" | ").Append(v.Width).Append('x').Append(v.Height).AppendLine();
+        }
+
+        return text.ToString().TrimEnd();
     }
 }

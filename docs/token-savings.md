@@ -138,6 +138,14 @@ Basic issue work only: search, read, create, edit, close/reopen, comment, labels
 
 `migrate_issues` (about 0.8 KB, ~200 tokens of schema, listed only when Jira and GitHub are both configured) moves issues between the two without the text passing through the model. Doing the same with the per-item tools means reading each issue with all its comments and then writing every description and comment again as model output: roughly the issue's size in input tokens plus the same again in (slower, pricier) output tokens, plus one call per comment. For a typical 6 KB issue with comments that is ~3,000 tokens and several calls; with `migrate_issues` it is one ~25-token line in a batch of up to 25 issues per call. The model cannot reword the text along the way either.
 
+## Agent Skills without MCP
+
+The downloadable [Agent Skills](skills.md) trade the tool list for skill descriptions:
+
+* **Fixed cost.** An agent keeps only each installed skill's name and description in context: 210–250 characters, about 60 tokens per skill, about 300 tokens for all five. That is less than any single module's tool schemas, and only skills of configured modules are installed.
+* **When a skill is used,** its `SKILL.md` is read once: 1.9–2.5 KB, about 500–630 tokens.
+* **Per call,** the result is the same compact text as the MCP tool, plus a JSON envelope of about 40 characters. The agent writes the command line itself (a few dozen output tokens), but no headers, endpoints or `jq` filters, and it never sees the token.
+
 ## Compared with no tool at all
 
 > **Not measured.** This is a reasoned estimate. The cost depends on how much the agent has to experiment, so real numbers would need agent sessions run both ways.

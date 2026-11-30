@@ -1,0 +1,2 @@
+# Agent Skill wrappers: sh needs LF, also when the repository is checked out on Windows.
+*.sh text eol=lf
