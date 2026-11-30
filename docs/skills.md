@@ -3,8 +3,10 @@
 Some coding agents can't connect to an MCP server, for example because an organization turned MCP off. simple-architecture-mcp therefore also ships **downloadable Agent Skills**. They use a supported command-line interface of the same program instead of MCP:
 
 ```
-coding agent → installed skill (SKILL.md) → scripts/run.sh or run.ps1 → simple-architecture-mcp skill <domain> <command> → the same services as the MCP tools → Confluence, Jira, GitHub, Archi
+coding agent → installed skill (SKILL.md) → simple-architecture-mcp(.exe) skill <domain> <operation> → the same services as the MCP tools → Confluence, Jira, GitHub, Archi
 ```
+
+The agent runs the **compiled executable directly**; no script is needed. Each skill also ships optional `scripts/run.sh` and `scripts/run.ps1` wrappers, but the skills work without them, including on Windows machines where PowerShell script execution is disabled (see [Restricted environments](#restricted-environments)).
 
 * **No MCP involved.** The skill runs a normal program on your computer, the way an agent runs `git` or `npm`. It is not an MCP client or proxy, and it doesn't start or talk to the server.
 * **Same behavior as the tools.** Every command calls the same service as its MCP tool, with the same compact output, validation, path guards and version handling. A command works exactly when its tool would be listed.
@@ -19,10 +21,12 @@ coding agent → installed skill (SKILL.md) → scripts/run.sh or run.ps1 → si
 2. Install the skills for your agent, in one of these ways:
    * **Settings page → Skills tab:** pick your agent and click **Install**, or **Download .zip** and unzip it into the folder shown.
    * **Command line:** `simple-architecture-mcp skill install --client claude-code` (add `--scope project` to install into the current repository instead of your user folder).
-   * **Release download:** `simple-architecture-mcp-skills.zip` from the [releases](../../../releases). Unzip it into your agent's skills folder and put `simple-architecture-mcp` on your `PATH` (or set `SIMPLE_ARCHITECTURE_MCP` to its full path).
+   * **Release download:** `simple-architecture-mcp-skills.zip` from the [releases](../../../releases). Unzip it into your agent's skills folder and put `simple-architecture-mcp` on your `PATH`: these skills call it by name, because the release can't know where you put it.
 3. Start a new agent session so it picks up the skills.
 
-Only the skills of **configured** modules are installed, so unused ones cost nothing; `--all` (or the checkbox on the page) installs all of them. Installing again updates the skills. A folder of the same name that isn't one of ours is never replaced (unless you pass `--force`).
+**Install** and the page's **Download .zip** write this executable's full path into each `SKILL.md`, so the agent runs exactly this program and nothing has to be on `PATH`. If you move the executable, install again.
+
+Only the skills of **configured** modules are installed, so unused ones cost nothing; `--all` (or the checkbox on the page) installs all of them. `--wrappers=false` (for `install` and `package`) leaves out the optional wrapper scripts entirely. Installing again updates the skills. A folder of the same name that isn't one of ours is never replaced (unless you pass `--force`).
 
 ### Where each agent reads skills
 
@@ -39,7 +43,20 @@ Agents follow the same [Agent Skills](https://agentskills.io) format (a folder w
 
 These folders come from the agents' documentation as of November 2026 and haven't all been tested with each agent yet; they move now and then. **Claude Desktop and claude.ai** run uploaded skills in a cloud sandbox that can't start a program on your computer, so these skills don't work there; use MCP (see [clients.md](clients.md)).
 
-The wrapper looks for the program in this order: the `SIMPLE_ARCHITECTURE_MCP` environment variable, the path in `scripts/executable.txt` (written by **Install** and the page's download), then `simple-architecture-mcp` on `PATH`. `run.sh` needs a POSIX shell (Linux, macOS, Git Bash; Claude Code on Windows uses Git Bash). `run.ps1` is for PowerShell and sets UTF-8 console encoding.
+**Optional wrappers.** `scripts/run.sh` (POSIX shell) and `scripts/run.ps1` (PowerShell) are conveniences only. They add the domain and find the program: the `SIMPLE_ARCHITECTURE_MCP` environment variable, then the path in `scripts/executable.txt` (written by **Install** and the page's download), then `simple-architecture-mcp` on `PATH`. The skills never tell an agent to use them first, and nothing depends on them.
+
+## Restricted environments
+
+Each skill tells the agent how it may run the program, and the rules hold for every skill:
+
+* **Run the executable directly:** `"C:\Tools\SimpleArchitectureMCP\simple-architecture-mcp.exe" skill jira search --query "…"` on Windows (in PowerShell with `& ` in front of the quoted path), `/opt/sam/simple-architecture-mcp skill jira search --query "…"` on Linux and macOS.
+* **Never change the PowerShell ExecutionPolicy**, and never start PowerShell with `-ExecutionPolicy Bypass`.
+* **Don't use another shell or interpreter** to get around a restriction your organization set.
+* **If running programs isn't allowed at all,** the agent stops and tells you that the environment doesn't permit the skill's integration mechanism.
+
+So the skills work on Windows where PowerShell script execution (`.ps1`) is disabled, as long as you may run `simple-architecture-mcp.exe` itself: running a compiled program doesn't involve the execution policy. The CLI doesn't start PowerShell, `cmd` or any other shell itself; the only programs it runs are Archi (and `xvfb-run` on headless Linux) for the Archi commands. A test generates the Windows version of every skill without wrappers, takes each operation its `SKILL.md` documents, and runs it through the executable's own argument handling, so the documented path never needs a `.ps1` file.
+
+If your organization also blocks unknown executables (AppLocker, WDAC), `simple-architecture-mcp.exe` has to be allowed like any other tool; the skills can't and won't work around that.
 
 ## The skills
 
@@ -53,14 +70,16 @@ One skill per domain, so an agent loads only what the task needs, and each wrapp
 | `simple-architecture-archi` | `create-model`, `render-model`, `convert-model --to drawio\|xml\|archimate` (local files only) |
 | `simple-architecture-migration` | `migrate-issues` (the preview is the dry run) |
 
-Each `SKILL.md` is about 2 KB. Agents load only the name and description (about 60 tokens per skill) until the skill is used.
+Each `SKILL.md` is about 3 KB. Agents load only the name and description (about 60 tokens per skill) until the skill is used.
 
 ## The command-line interface
 
 ```
 simple-architecture-mcp skill <domain> <command> [--option value]... [--confirm] [--output json|markdown] [--verbose]
 simple-architecture-mcp skill [<domain> [<command>]] --help
-simple-architecture-mcp skill status | install | package
+simple-architecture-mcp skill status
+simple-architecture-mcp skill install --client <agent> [--scope user|project] [--all] [--wrappers=false] [--force]
+simple-architecture-mcp skill package --out skills.zip [--all] [--with-executable-path] [--wrappers=false]
 ```
 
 **Arguments.** `--name value` or `--name=value`. Repeat list options (`--label a --label b`). Booleans: `--overwrite`, `--overwrite=false`, `--no-render`. Long text (`--body`, `--description`, `--comment`, `--model`) can come inline, from stdin (`--body -`) or from a UTF-8 file (`--body-file page.md`). Files in hidden or AppData folders are refused, as for `jira_attach_file`. Unknown options and stray arguments are errors, so a typo never changes what a write does. Names follow the MCP tool parameters in kebab case, and are stable: new options may be added, existing ones are not renamed.
@@ -103,7 +122,8 @@ The CLI reads `appsettings.json` only from the executable's folder, never from t
 ## Examples
 
 ```sh
-scripts/run.sh search --query "project = OPS AND status = Open" --limit 10      # in the Jira skill's folder
+simple-architecture-mcp skill jira search --query "project = OPS AND status = Open" --limit 10
+& "C:\Program Files\SimpleArchitectureMCP\simple-architecture-mcp.exe" skill jira search --query "OPS-7"     # PowerShell, no script involved
 simple-architecture-mcp skill jira get-issue --issue-key OPS-7 --comments 3
 simple-architecture-mcp skill confluence export-page --page-id 123456 --save-to ./docs/
 simple-architecture-mcp skill github create-issue --repo o/r --title "Flaky test" --body-file note.md            # exit 4: preview

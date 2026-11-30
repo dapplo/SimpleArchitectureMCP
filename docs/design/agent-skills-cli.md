@@ -28,7 +28,7 @@ Status: implemented in this branch. This is the Phase 1 analysis, kept as a reco
 ## 2. Interpretations
 
 * "Skill" here means the [Agent Skills](https://agentskills.io) format: a folder with a `SKILL.md` (YAML front matter `name` and `description`, then instructions) and optional `scripts/`. Claude Code, OpenAI Codex, GitHub Copilot, Cursor and Gemini CLI read it, but **from different folders**, and they activate skills in different ways (automatically by description, as a `/name` command, `$name` in Codex, or after a consent prompt in Gemini). Claude Desktop and claude.ai run uploaded skills in a cloud sandbox that cannot run a program on the user's machine, so they are out of scope.
-* "Supported non-MCP interface" means a command-line program that the product documents and keeps stable, which an agent's normal shell tool can run. The skill is documentation plus a wrapper script; the CLI does the work.
+* "Supported non-MCP interface" means a command-line program that the product documents and keeps stable, which an agent's normal shell tool can run. The skill is documentation that names the executable to run; the CLI does the work. (Originally a wrapper script was the entry point; see the addendum below.)
 * "Explicit user authorization for writes" cannot be enforced against a malicious agent, because the agent controls the command line. The realistic goal is to make writes impossible **by accident or by prompt injection without the user noticing**. The CLI does that by refusing a write without `--confirm` and describing what it would do. The skill tells the agent to show that description to the user and ask first, and the client's own approval prompt for shell commands applies on top.
 
 ## 3. Decisions
@@ -43,13 +43,23 @@ Status: implemented in this branch. This is the Phase 1 analysis, kept as a reco
 5. **Writes need `--confirm`.** Without it, the command exits with code 4, does nothing and returns a short preview (for `migration migrate-issues`, the dry run). Local file outputs (`export-page`, the Archi commands) don't need it, because they already refuse to replace files that the product didn't write.
 6. **Secrets never leave.** Error messages are the existing secret-free sentences. In addition, every value of a `secret` setting and `McpAuth:ApiKey` is replaced by `[redacted]` in stdout and stderr, including logs. Stack traces are printed only with `--verbose`.
 7. **Large text comes from files or stdin.** `--body-file`, `--description-file` and `--model-file` read UTF-8 files. A value of `-` reads stdin. Files go through `LocalFiles.ValidateUpload`, so `~/.ssh/id_rsa` can't become a Confluence page.
-8. **Domain-bounded skills.** There are five skills: `simple-architecture-confluence`, `-jira`, `-github`, `-archi` and `-migration`. Each one's wrapper can only reach its own domain (`skill jira …`). They are separate from the MCP skills, because those talk about MCP tools.
-9. **One source, generated packages.** The skills are embedded in the binary (`AgentSkills/`), with one shared wrapper template (`run.sh`, `run.ps1`). The binary writes them out:
+8. **Domain-bounded skills.** There are five skills: `simple-architecture-confluence`, `-jira`, `-github`, `-archi` and `-migration`. Each one documents only its own domain (`skill jira …`), and its optional wrapper can only reach that domain. They are separate from the MCP skills, because those talk about MCP tools.
+9. **One source, generated packages.** The skills are embedded in the binary (`AgentSkills/`), with one shared template for the optional wrappers (`run.sh`, `run.ps1`). The binary writes them out:
    * `simple-architecture-mcp skill install --client claude-code|codex|copilot|cursor|gemini|agents [--scope user|project] [--all]` installs the skills of configured modules into that client's folder and records the executable's path in `scripts/executable.txt`;
    * `simple-architecture-mcp skill package --out <zip>` writes a zip;
    * the settings page has a **Skills** tab with the same choices and a download or install button;
    * CI runs `skill package --all` and attaches `simple-architecture-mcp-skills.zip` to every release.
 10. **Policy switch.** `SimpleArchitectureMcp:SkillCli` = `on` (default), `readonly` or `off`. An administrator can set it in `appsettings.json` or the environment. The documentation says plainly that this interface is not a way around an organization's decision to block AI access to these systems.
+
+### Addendum (2026-11-30): no dependency on script execution
+
+Robin added a requirement after the first PR: skills must not depend on PowerShell script execution.
+
+* The primary path is now the compiled executable itself. `SKILL.md` contains `__COMMAND__ skill <domain> <operation>`, and packaging fills in the installed executable's full path (quoted if it has spaces), or `simple-architecture-mcp` for the release zip, which calls it from `PATH`.
+* `run.sh` and `run.ps1` are labelled optional everywhere. `--wrappers=false` leaves them out.
+* Every skill includes the same execution rules (`AgentSkills/_shared/execution.md`): run the executable directly; never change the ExecutionPolicy or use `-ExecutionPolicy Bypass`; don't switch to another shell to get around a restriction; if running programs is prohibited, stop and report it.
+* Tests generate each skill for a Windows `.exe` path without wrappers, check that it contains no script files, and run every documented operation through the CLI's own argument handling.
+* Not covered: AppLocker or WDAC rules that block the executable itself. The skills treat that as "running programs isn't allowed" and stop.
 
 ## 4. Command set (adapted to the existing services)
 
@@ -79,12 +89,12 @@ Plus `skill status`, `skill install`, `skill package` and `--help` at every leve
 * The CLI reads the same settings file as the server, with the user's own file permissions. It never writes settings.
 * Prompt injection: issue and page text is data. Writes need `--confirm`, the skills tell the agent to ask the user first, and file inputs and outputs go through the existing path guards.
 * A skill never contains credentials. `executable.txt` holds only a path.
-* Windows: the PowerShell wrapper sets UTF-8 console encoding. Claude Code on Windows runs bash (Git Bash), so `run.sh` works there too.
+* Windows: the executable writes UTF-8 itself, so no console encoding needs setting, and no `.ps1` is involved. The optional PowerShell wrapper also sets UTF-8.
 
 ## 7. Assumptions to validate, and open questions
 
 * The client skill folders (`~/.claude/skills`, `~/.agents/skills`, `~/.copilot/skills`, `~/.cursor/skills`, `~/.gemini/skills` and their project equivalents) come from current third-party guides and the Agent Skills specification, not from tests with each client. They need a test in each real client.
-* Whether each client runs `scripts/run.sh` relative to the skill folder without extra prompting differs by client and hasn't been tested.
+* Whether each client runs the executable with a full path without extra prompting differs by client and hasn't been tested.
 * JSON `result` is a text field (the MCP tool output). If scripts need structured fields (for example an array of issues), that would be a version 2 of the envelope; `"v":1` is included for that reason.
 * Should `skill install` also install for unconfigured modules by default? Currently it doesn't (`--all` does), so unused skills cost no description tokens.
 * Robin's request ended with "never emit tokens, passwords, cookies, or authorization headers", which may have been truncated. Further requirements can follow.

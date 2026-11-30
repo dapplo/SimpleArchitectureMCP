@@ -1,5 +1,6 @@
 #!/bin/sh
-# Wrapper of a simple-architecture-mcp Agent Skill. It runs the product's Skill CLI for one domain only:
+# OPTIONAL convenience wrapper of a simple-architecture-mcp Agent Skill; the skill calls the executable directly
+# and works without this script (also where script execution is disabled). It runs the product's Skill CLI for one domain only:
 #   simple-architecture-mcp skill __DOMAIN__ <command> [--option value]...
 # No credentials here: simple-architecture-mcp reads them from its own settings. Result JSON on stdout, logs on stderr.
 # Executable: $SIMPLE_ARCHITECTURE_MCP, else the path in executable.txt next to this script, else simple-architecture-mcp on PATH.
