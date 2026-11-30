@@ -1,15 +1,27 @@
 using System.Text.RegularExpressions;
 using SimpleArchitectureMcp.Server.Core.Modules;
+using SimpleArchitectureMcp.Server.Core.Security;
 
 namespace SimpleArchitectureMcp.Server.Modules.Confluence;
 
-/// <summary>Settings-page download: a page as Markdown, the same content <c>confluence_get_page</c> returns.</summary>
+/// <summary>
+/// Settings-page download: a page as Markdown, the same content <c>confluence_get_page</c> returns. A page that shows
+/// image attachments comes as a zip with the Markdown and an <c>images/</c> folder.
+/// </summary>
 public sealed partial class ConfluenceService
 {
     public async Task<ConversionFile> DownloadPageAsync(string reference, CancellationToken ct)
     {
         var page = await Api.GetPageAsync(ParsePageReference(reference), includeBody: true, ct).ConfigureAwait(false);
-        return ConversionFile.FromMarkdown(page.Title, RenderPage(page, storage: false).ToString());
+        var export = await ExportMarkdownAsync(page, images: true, ct).ConfigureAwait(false);
+        if (export.Images.Count == 0)
+        {
+            return ConversionFile.FromMarkdown(page.Title, export.Markdown);
+        }
+
+        using var zip = new MemoryStream();
+        WriteZip(zip, LocalSavePath.FileName(page.Title, ".md"), export);
+        return new ConversionFile(LocalSavePath.FileName(page.Title, ".zip"), "application/zip", zip.ToArray());
     }
 
     /// <summary>A page id, or a pasted page URL (…/pages/123/…, …?pageId=123).</summary>

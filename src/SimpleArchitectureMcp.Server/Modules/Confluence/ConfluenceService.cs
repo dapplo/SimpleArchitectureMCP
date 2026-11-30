@@ -61,7 +61,7 @@ public sealed partial class ConfluenceService
 
     /// <summary>
     /// Writes the page (same content as <see cref="GetPageAsync"/>) to a local file and returns only a one-line
-    /// confirmation, so the body never enters the conversation.
+    /// confirmation, so the body never enters the conversation. A <c>.zip</c> target also packs the page's images.
     /// </summary>
     public async Task<string> ExportPageAsync(string pageId, string? saveTo, string? format, CancellationToken ct) =>
         await ExportPageAsync(pageId, saveTo, format, overwrite: false, ct).ConfigureAwait(false);
@@ -75,19 +75,42 @@ public sealed partial class ConfluenceService
             throw new ArgumentException("save_to is required.");
         }
 
+        if (storage && saveTo.TrimEnd().EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("A .zip export (Markdown with images) needs format=markdown.");
+        }
+
         var page = await Api.GetPageAsync(ValidateId(pageId), includeBody: true, ct).ConfigureAwait(false);
         var extensions = storage ? StorageExtensions : MarkdownExtensions;
         // Validated after fetching: the default file name comes from the title.
         var file = LocalSavePath.Validate(saveTo, LocalSavePath.FileName(page.Title, extensions[0]), extensions);
+        var zip = file.Extension.Equals(".zip", StringComparison.OrdinalIgnoreCase);
         // An earlier export (of any page) may be replaced; other files only when asked.
-        LocalSavePath.EnsureMayReplace(file.FullName, overwrite, head => head.StartsWith("---\nid: ", StringComparison.Ordinal));
-        var content = RenderPage(page, storage);
+        if (zip)
+        {
+            if (!overwrite && file.Exists && !IsEarlierZipExport(file.FullName))
+            {
+                throw new ArgumentException($"{file.FullName} already exists and was not written by simple-architecture-mcp. Pass overwrite=true to replace it.");
+            }
+        }
+        else
+        {
+            LocalSavePath.EnsureMayReplace(file.FullName, overwrite, head => head.StartsWith("---\nid: ", StringComparison.Ordinal));
+        }
+
+        var export = storage ? null : await ExportMarkdownAsync(page, images: zip, ct).ConfigureAwait(false);
         try
         {
             file.Directory?.Create();
-            await using (var writer = new StreamWriter(file.FullName, append: false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+            if (zip)
             {
-                await writer.WriteAsync(content, ct).ConfigureAwait(false);
+                await using var stream = new FileStream(file.FullName, FileMode.Create, FileAccess.Write, FileShare.None);
+                WriteZip(stream, LocalSavePath.FileName(page.Title, ".md"), export!);
+            }
+            else
+            {
+                await using var writer = new StreamWriter(file.FullName, append: false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                await writer.WriteAsync(export?.Markdown ?? RenderPage(page, storage).ToString(), ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -96,7 +119,9 @@ public sealed partial class ConfluenceService
         }
 
         file.Refresh();
-        return $"Saved {page.Id} '{page.Title}' v{page.Version} to {file.FullName} ({Math.Max(1, file.Length / 1024)} KB).";
+        var images = !zip ? string.Empty
+            : $", {export!.Images.Count} image{(export.Images.Count == 1 ? "" : "s")}{(export.Missing > 0 ? $", {export.Missing} not downloaded" : "")}";
+        return $"Saved {page.Id} '{page.Title}' v{page.Version} to {file.FullName} ({Math.Max(1, file.Length / 1024)} KB{images}).";
     }
 
     private static StringBuilder RenderPage(ConfluencePage page, bool storage)
@@ -106,7 +131,7 @@ public sealed partial class ConfluenceService
         return storage ? header.Append(page.StorageBody) : ConfluenceMarkupConverter.ToMarkdown(page.StorageBody ?? string.Empty, header);
     }
 
-    private static readonly string[] MarkdownExtensions = [".md", ".markdown", ".txt"];
+    private static readonly string[] MarkdownExtensions = [".md", ".markdown", ".txt", ".zip"];
     private static readonly string[] StorageExtensions = [".xhtml", ".html", ".xml", ".txt"];
 
     public async Task<string> GetChildrenAsync(string pageId, int limit, CancellationToken ct)

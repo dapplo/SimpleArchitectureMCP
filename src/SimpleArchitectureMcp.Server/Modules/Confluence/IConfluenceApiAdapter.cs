@@ -22,6 +22,12 @@ public interface IConfluenceApiAdapter
 
     /// <summary>Creates the page attachment, or adds a new version when one with that file name exists.</summary>
     Task<ConfluenceAttachment> PutAttachmentAsync(string pageId, string fileName, string contentType, Stream content, CancellationToken ct);
+
+    /// <summary>The page's attachments (latest versions), with their download paths.</summary>
+    Task<IReadOnlyList<ConfluenceAttachmentFile>> GetAttachmentsAsync(string pageId, CancellationToken ct);
+
+    /// <summary>Downloads an attachment listed by <see cref="GetAttachmentsAsync"/>; at most <paramref name="maxBytes"/>.</summary>
+    Task<byte[]> DownloadAttachmentAsync(ConfluenceAttachmentFile attachment, long maxBytes, CancellationToken ct);
 }
 
 public sealed record ConfluenceSearchHit(string Id, string Title, string? SpaceKey, string? LastUpdated, string? Excerpt);
@@ -29,6 +35,9 @@ public sealed record ConfluenceSearchHit(string Id, string Title, string? SpaceK
 public sealed record ConfluencePage(string Id, string Title, int Version, string? StorageBody);
 
 public sealed record ConfluenceAttachment(string Id, string Title, int Version);
+
+/// <param name="DownloadPath">Server-relative download link (<c>/download/attachments/…</c>) from the attachment listing.</param>
+public sealed record ConfluenceAttachmentFile(string Title, string? MediaType, long? FileSize, string DownloadPath);
 
 public sealed record ConfluencePageRef(string Id, string Title, string? WebUrl = null);
 

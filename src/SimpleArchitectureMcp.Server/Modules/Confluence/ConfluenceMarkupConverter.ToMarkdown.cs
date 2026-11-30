@@ -14,6 +14,9 @@ public static partial class ConfluenceMarkupConverter
 
     private const string HardBreak = "\\\n";
 
+    // <br/> while a line is being assembled; CleanInline turns it into HardBreak once it knows where the line ends.
+    private const char PendingBreak = '\u0001';
+
     /// <summary>Converts Confluence Storage Format XHTML to compact Markdown.</summary>
     public static string ToMarkdown(string storage) =>
         string.IsNullOrWhiteSpace(storage) ? string.Empty : ToMarkdown(storage, new StringBuilder()).ToString();
@@ -40,8 +43,15 @@ public static partial class ConfluenceMarkupConverter
             return output.Append(Whitespace().Replace(WebUtility.HtmlDecode(Tags().Replace(storage, " ")), " ").Trim());
         }
 
+        return ToMarkdown(root, output);
+    }
+
+    /// <summary>Appends the Markdown for an already parsed (and possibly rewritten) <see cref="ParseStorage"/> tree.</summary>
+    internal static StringBuilder ToMarkdown(XElement root, StringBuilder output)
+    {
         var start = output.Length;
         Join(output, RenderBlockParts(root.Nodes()), loose: true);
+        output.Replace(PendingBreak.ToString(), HardBreak, start, output.Length - start); // any break no line cleanup saw
         return TrimFrom(output, start);
     }
 
@@ -463,7 +473,7 @@ public static partial class ConfluenceMarkupConverter
                 => WrapInline(RenderInlineChildren(e), "~~"),
             "code" or "tt" or "kbd" => CodeSpan(e.Value),
             "a" => Link(CleanInline(RenderInlineChildren(e)), (string?)e.Attribute("href") ?? string.Empty),
-            "br" => HardBreak,
+            "br" => PendingBreak.ToString(),
             "time" => (string?)e.Attribute("datetime") ?? e.Value,
             "img" => $"![{EscapeMarkdown((string?)e.Attribute("alt") ?? string.Empty)}]({Destination((string?)e.Attribute("src") ?? string.Empty)})",
             _ => RenderInlineChildren(e),
@@ -532,14 +542,16 @@ public static partial class ConfluenceMarkupConverter
 
     private static string WrapInline(string inner, string marker)
     {
-        var trimmed = inner.Trim();
+        // Spaces and line breaks at the edges go outside the markers ("**a<br/>**" would end in "\**").
+        char[] edges = [' ', PendingBreak];
+        var trimmed = inner.Trim(edges);
         if (trimmed.Length == 0)
         {
             return inner;
         }
 
-        var lead = inner.Length > 0 && inner[0] == ' ' ? " " : string.Empty;
-        var tail = inner.Length > 0 && inner[^1] == ' ' ? " " : string.Empty;
+        var lead = inner[..inner.IndexOf(trimmed, StringComparison.Ordinal)];
+        var tail = inner[(lead.Length + trimmed.Length)..];
         return lead + marker + trimmed + marker + tail;
     }
 
@@ -572,7 +584,15 @@ public static partial class ConfluenceMarkupConverter
     private static string CleanInline(string text)
     {
         text = MultiSpace().Replace(text, " ");
-        return string.Join('\n', text.Split('\n').Select(l => l.Trim())).Replace(" \\\n", HardBreak).Trim();
+        text = string.Join('\n', text.Split('\n').Select(l => l.Trim())).Replace(" \\\n", HardBreak).Trim();
+        if (text.Contains(PendingBreak))
+        {
+            // A break only makes sense between two pieces of text: one at the start or end of a block would leave a
+            // literal "\", and several in a row a line with nothing but "\". Keep one, and none at the edges.
+            text = BreakRun().Replace(text, PendingBreak.ToString()).Trim(PendingBreak, ' ', '\n').Replace(PendingBreak.ToString(), HardBreak);
+        }
+
+        return text;
     }
 
     /// <summary>Escapes characters that would otherwise be parsed as Markdown syntax.</summary>
@@ -629,6 +649,9 @@ public static partial class ConfluenceMarkupConverter
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
+
+    [GeneratedRegex(@"\s*\u0001[\s\u0001]*")]
+    private static partial Regex BreakRun();
 
     [GeneratedRegex(@"[ \t]{2,}")]
     private static partial Regex MultiSpace();

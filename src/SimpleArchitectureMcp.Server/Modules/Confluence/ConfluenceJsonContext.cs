@@ -9,6 +9,7 @@ public sealed class ConfluenceLinks
 {
     public string? Base { get; set; }
     public string? Webui { get; set; }
+    public string? Download { get; set; }
 }
 
 public sealed class StorageValue
@@ -92,9 +93,16 @@ public sealed class V1Content
     public V1Space? Space { get; set; }
     public VersionInfo? Version { get; set; }
     public V1Body? Body { get; set; }
+    public V1Extensions? Extensions { get; set; }
 
     [JsonPropertyName("_links")]
     public ConfluenceLinks? Links { get; set; }
+}
+
+public sealed class V1Extensions
+{
+    public string? MediaType { get; set; }
+    public long? FileSize { get; set; }
 }
 
 public sealed class V1Space

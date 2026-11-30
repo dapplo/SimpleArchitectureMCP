@@ -126,6 +126,7 @@ simple-architecture-mcp skill jira search --query "project = OPS AND status = Op
 & "C:\Program Files\SimpleArchitectureMCP\simple-architecture-mcp.exe" skill jira search --query "OPS-7"     # PowerShell, no script involved
 simple-architecture-mcp skill jira get-issue --issue-key OPS-7 --comments 3
 simple-architecture-mcp skill confluence export-page --page-id 123456 --save-to ./docs/
+simple-architecture-mcp skill confluence export-page --page-id 123456 --save-to ./docs/page.zip       # Markdown + images/
 simple-architecture-mcp skill github create-issue --repo o/r --title "Flaky test" --body-file note.md            # exit 4: preview
 simple-architecture-mcp skill github create-issue --repo o/r --title "Flaky test" --body-file note.md --confirm  # creates it
 simple-architecture-mcp skill archi create-model --model-file shop.json

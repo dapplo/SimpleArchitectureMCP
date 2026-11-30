@@ -55,7 +55,7 @@ Each configured tab also has a **Convert & download** box for doing things by ha
 
 | Tab | Input | Download |
 |---|---|---|
-| Confluence | page id or page URL | the page as Markdown (`.md`, same content as `confluence_get_page`) |
+| Confluence | page id or page URL | the page as Markdown (`.md`, same content as `confluence_get_page`); a page with images comes as a `.zip` with the Markdown and an `images/` folder that the Markdown links to. A table of contents (`toc` macro) is written out as a linked list of the page's headings |
 | Jira | issue key or URL | the issue with its comments as Markdown |
 | GitHub | `owner/repo#123`, `#123` (default repository) or an issue/PR URL | the issue or PR with its comments as Markdown |
 | Archi | an uploaded Open Exchange `.xml` or `.archimate` file | **PNG** (one view) or a `.zip` of PNGs; a **draw.io** file (a page per view); or the **other format** (`.xml` ⇄ `.archimate`) |
@@ -128,7 +128,7 @@ tests/SimpleArchitectureMcp.Tests/         xUnit v3 tests, grouped by slice
 | --- | --- | --- |
 | `confluence_search` | `query` (CQL or plain text), `space_key?`, `limit` (10, max 25) | `id \| title \| space \| yyyy-MM-dd` + excerpt per hit |
 | `confluence_get_page` | `page_id`, `format` (`markdown` \| `storage`) | Front matter (`id`, `title`, `version`) + body |
-| `confluence_export_page` | `page_id`, `save_to` (`.md` file or folder), `format`, `overwrite` (false: a file that is not an earlier export is kept) | `Saved <id> '<title>' v<n> to <path> (<n> KB).` (the body stays out of the conversation) |
+| `confluence_export_page` | `page_id`, `save_to` (`.md` file, `.zip` for Markdown plus images, or folder), `format`, `overwrite` (false: a file that is not an earlier export is kept) | `Saved <id> '<title>' v<n> to <path> (<n> KB).`, plus `, <n> images` for a `.zip` (the body and the image bytes stay out of the conversation). Files get the `toc` macro written out; `confluence_get_page` keeps its placeholder so the Markdown can be written back |
 | `confluence_get_page_children` | `page_id`, `limit` (25) | `id \| title` per child |
 | `confluence_create_page` | `space_key`, `title`, `body` (Markdown), `parent_id?` | `Created <id> \| <title> \| <url>` |
 | `confluence_update_page` | `page_id`, `body` (Markdown, or storage XHTML with `format=storage`), `title?`, `format`, `version_message?` | `Updated <id> to version <n>.` |

@@ -47,6 +47,21 @@ public class ConfluenceServiceTests
             return Task.FromResult(new ConfluenceAttachment("att" + Attachments.Count, fileName, Attachments.Count(a => a.Name == fileName) + 2));
         }
 
+        public Dictionary<string, byte[]> Files { get; } = [];
+        public int AttachmentListings { get; private set; }
+
+        public Task<IReadOnlyList<ConfluenceAttachmentFile>> GetAttachmentsAsync(string pageId, CancellationToken ct)
+        {
+            AttachmentListings++;
+            return Task.FromResult<IReadOnlyList<ConfluenceAttachmentFile>>(
+                Files.Select(f => new ConfluenceAttachmentFile(f.Key, "image/png", f.Value.Length, "/download/attachments/" + pageId + "/" + f.Key)).ToList());
+        }
+
+        public Task<byte[]> DownloadAttachmentAsync(ConfluenceAttachmentFile attachment, long maxBytes, CancellationToken ct) =>
+            Files[attachment.Title].Length > maxBytes
+                ? throw new ConfluenceApiException(HttpStatusCode.RequestEntityTooLarge, "too large")
+                : Task.FromResult(Files[attachment.Title]);
+
         public Task UpdatePageAsync(string pageId, string title, string storageBody, int newVersion, string? versionMessage, CancellationToken ct)
         {
             if (ConflictsToThrow-- > 0)
@@ -166,6 +181,128 @@ public class ConfluenceServiceTests
         await svc.ExportPageAsync("7", export, null, Ct); // refreshing an export is fine
         await svc.ExportPageAsync("7", notes, null, overwrite: true, Ct);
         Assert.StartsWith("---\nid: 7", File.ReadAllText(notes));
+        Directory.Delete(dir, recursive: true);
+    }
+
+    private static FakeAdapter PageWithImages()
+    {
+        var api = new FakeAdapter();
+        api.Page = api.Page with
+        {
+            StorageBody = "<p>Look:</p><p><ac:image ac:alt=\"Arch\"><ri:attachment ri:filename=\"arch diagram.png\" /></ac:image></p>"
+                + "<p><ac:image><ri:attachment ri:filename=\"Arch Diagram.PNG\" /></ac:image></p>" // another file, same name ignoring case
+                + "<p><ac:image><ri:attachment ri:filename=\"gone.png\" /></ac:image></p>"
+                + "<p><ac:image><ri:attachment ri:filename=\"other.png\"><ri:page ri:content-title=\"Other page\" /></ri:attachment></ac:image></p>"
+                + "<p><ac:image><ri:url ri:value=\"https://img.example/x.png\" /></ac:image></p>"
+                + "<ac:structured-macro ac:name=\"drawio\"><ac:parameter ac:name=\"diagramName\">Overview</ac:parameter></ac:structured-macro>",
+        };
+        api.Files["arch diagram.png"] = [1, 2, 3];
+        api.Files["Arch Diagram.PNG"] = [4];
+        api.Files["Overview.png"] = [5, 6];
+        api.Files["other.png"] = [7]; // same name on this page, but the link points at another page
+        return api;
+    }
+
+    private static Dictionary<string, byte[]> ReadZip(Stream stream)
+    {
+        using var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read);
+        return zip.Entries.ToDictionary(e => e.FullName, e =>
+        {
+            using var s = e.Open();
+            using var copy = new MemoryStream();
+            s.CopyTo(copy);
+            return copy.ToArray();
+        });
+    }
+
+    [Fact]
+    public async Task Zip_export_packs_markdown_and_the_page_images()
+    {
+        var dir = NewSaveDir();
+        var path = Path.Combine(dir, "page.zip");
+        var api = PageWithImages();
+        var result = await new ConfluenceService(api).ExportPageAsync("7", path, null, Ct);
+
+        Assert.Equal($"Saved 7 'Existing title' v4 to {Path.GetFullPath(path)} (1 KB, 3 images, 2 not downloaded).", result);
+        Dictionary<string, byte[]> entries;
+        await using (var file = File.OpenRead(path))
+        {
+            entries = ReadZip(file);
+        }
+
+        Assert.Equal(["Existing title.md", "images/arch diagram.png", "images/Arch Diagram-2.PNG", "images/Overview.png"], entries.Keys);
+        Assert.Equal([1, 2, 3], entries["images/arch diagram.png"]);
+        Assert.Equal([5, 6], entries["images/Overview.png"]);
+        var md = System.Text.Encoding.UTF8.GetString(entries["Existing title.md"]);
+        Assert.StartsWith("---\nid: 7\ntitle: Existing title\nversion: 4\n---\nLook:", md);
+        Assert.Contains("![Arch](<images/arch diagram.png>)", md);
+        Assert.Contains("![](<images/Arch Diagram-2.PNG>)", md);
+        Assert.Contains("![](gone.png)", md);
+        Assert.Contains("![](other.png)", md);
+        Assert.Contains("![](https://img.example/x.png)", md);
+        Assert.Contains("**[Confluence Macro: drawio | diagramName=Overview]**", md);
+        Assert.Contains("![Overview](images/Overview.png)", md);
+
+        // Re-exporting replaces the earlier zip; another zip is kept unless overwrite is set.
+        await new ConfluenceService(api).ExportPageAsync("7", path, null, Ct);
+        var foreign = Path.Combine(dir, "foreign.zip");
+        await using (var f = File.Create(foreign))
+        using (var zip = new System.IO.Compression.ZipArchive(f, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            zip.CreateEntry("readme.md");
+        }
+
+        await Assert.ThrowsAsync<ArgumentException>(() => new ConfluenceService(api).ExportPageAsync("7", foreign, null, Ct));
+        await new ConfluenceService(api).ExportPageAsync("7", foreign, null, overwrite: true, Ct);
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
+    public async Task Zip_export_needs_markdown_and_md_export_downloads_nothing()
+    {
+        var api = PageWithImages();
+        var dir = NewSaveDir();
+        await Assert.ThrowsAsync<ArgumentException>(() => new ConfluenceService(api).ExportPageAsync("7", Path.Combine(dir, "p.zip"), "storage", Ct));
+        await new ConfluenceService(api).ExportPageAsync("7", Path.Combine(dir, "p.md"), null, Ct);
+        Assert.Equal(0, api.AttachmentListings);
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
+    public async Task Settings_download_is_a_zip_only_when_the_page_has_images()
+    {
+        var plain = new FakeAdapter();
+        var md = await new ConfluenceService(plain).DownloadPageAsync("7", Ct);
+        Assert.Equal("Existing title.md", md.FileName);
+        Assert.Equal(0, plain.AttachmentListings); // no images referenced: no extra request
+
+        var zip = await new ConfluenceService(PageWithImages()).DownloadPageAsync("7", Ct);
+        Assert.Equal(("Existing title.zip", "application/zip"), (zip.FileName, zip.ContentType));
+        Assert.Contains("images/Overview.png", ReadZip(new MemoryStream(zip.Content)).Keys);
+    }
+
+    [Fact]
+    public async Task Exports_write_out_the_table_of_contents_but_get_page_keeps_the_macro()
+    {
+        var api = new FakeAdapter();
+        api.Page = api.Page with
+        {
+            StorageBody = "<p><ac:structured-macro ac:name=\"toc\"><ac:parameter ac:name=\"maxLevel\">3</ac:parameter></ac:structured-macro></p>"
+                + "<h1>Intro</h1><h2>Why?</h2><h4>Too deep</h4><h2>How it works</h2><h3>Step 1</h3><h1>Intro</h1>",
+        };
+        var svc = new ConfluenceService(api);
+
+        Assert.Contains("**[Confluence Macro: toc | maxLevel=3]**", await svc.GetPageAsync("7", null, Ct));
+
+        var md = System.Text.Encoding.UTF8.GetString((await svc.DownloadPageAsync("7", Ct)).Content);
+        Assert.Equal("---\nid: 7\ntitle: Existing title\nversion: 4\n---\n"
+            + "- [Intro](#intro)\n  - [Why?](#why)\n  - [How it works](#how-it-works)\n    - [Step 1](#step-1)\n- [Intro](#intro-1)\n\n"
+            + "# Intro\n\n## Why?\n\n#### Too deep\n\n## How it works\n\n### Step 1\n\n# Intro", md);
+
+        var dir = NewSaveDir();
+        var path = Path.Combine(dir, "p.md");
+        await svc.ExportPageAsync("7", path, null, Ct);
+        Assert.Equal(md, await File.ReadAllTextAsync(path, Ct));
         Directory.Delete(dir, recursive: true);
     }
 
