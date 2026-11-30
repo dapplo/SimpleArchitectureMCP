@@ -47,6 +47,21 @@ public class ConfluenceServiceTests
             return Task.FromResult(new ConfluenceAttachment("att" + Attachments.Count, fileName, Attachments.Count(a => a.Name == fileName) + 2));
         }
 
+        public Dictionary<string, byte[]> Files { get; } = [];
+        public int AttachmentListings { get; private set; }
+
+        public Task<IReadOnlyList<ConfluenceAttachmentFile>> GetAttachmentsAsync(string pageId, CancellationToken ct)
+        {
+            AttachmentListings++;
+            return Task.FromResult<IReadOnlyList<ConfluenceAttachmentFile>>(
+                Files.Select(f => new ConfluenceAttachmentFile(f.Key, Path.HasExtension(f.Key) ? "image/png" : "application/vnd.jgraph.mxfile", f.Value.Length, "/download/attachments/" + pageId + "/" + f.Key)).ToList());
+        }
+
+        public Task<byte[]> DownloadAttachmentAsync(ConfluenceAttachmentFile attachment, long maxBytes, CancellationToken ct) =>
+            Files[attachment.Title].Length > maxBytes
+                ? throw new ConfluenceApiException(HttpStatusCode.RequestEntityTooLarge, "too large")
+                : Task.FromResult(Files[attachment.Title]);
+
         public Task UpdatePageAsync(string pageId, string title, string storageBody, int newVersion, string? versionMessage, CancellationToken ct)
         {
             if (ConflictsToThrow-- > 0)
@@ -166,6 +181,151 @@ public class ConfluenceServiceTests
         await svc.ExportPageAsync("7", export, null, Ct); // refreshing an export is fine
         await svc.ExportPageAsync("7", notes, null, overwrite: true, Ct);
         Assert.StartsWith("---\nid: 7", File.ReadAllText(notes));
+        Directory.Delete(dir, recursive: true);
+    }
+
+    private static FakeAdapter PageWithAttachments()
+    {
+        var api = new FakeAdapter();
+        api.Page = api.Page with
+        {
+            StorageBody = "<p>Look:</p><p><ac:image ac:alt=\"Arch\"><ri:attachment ri:filename=\"arch diagram (v2).png\" /></ac:image></p>"
+                + "<p><ac:image><ri:attachment ri:filename=\"Arch Diagram (v2).PNG\" /></ac:image></p>" // another file, same name ignoring case
+                + "<p><ac:image><ri:attachment ri:filename=\"gone.png\" /></ac:image></p>"
+                + "<p><ac:image><ri:attachment ri:filename=\"other.png\"><ri:page ri:content-title=\"Other page\" /></ri:attachment></ac:image></p>"
+                + "<p><ac:image><ri:url ri:value=\"https://img.example/x.png\" /></ac:image></p>"
+                + "<p>Read <ac:link><ri:attachment ri:filename=\"spec.pdf\" /><ac:plain-text-link-body><![CDATA[the spec]]></ac:plain-text-link-body></ac:link>"
+                + " and <ac:link><ri:attachment ri:filename=\"notes.txt\" /></ac:link>.</p>"
+                + "<ac:structured-macro ac:name=\"drawio\"><ac:parameter ac:name=\"diagramName\">Overview</ac:parameter></ac:structured-macro>",
+        };
+        api.Files["arch diagram (v2).png"] = [1, 2, 3];
+        api.Files["Arch Diagram (v2).PNG"] = [4];
+        api.Files["Overview"] = [8]; // the draw.io diagram itself
+        api.Files["Overview.png"] = [5, 6];
+        api.Files["other.png"] = [7]; // same name on this page, but the link points at another page
+        api.Files["spec.pdf"] = [9];
+        api.Files["notes.txt"] = [10];
+        api.Files["unused.xlsx"] = [11]; // not shown on the page, still part of the export
+        return api;
+    }
+
+    private static Dictionary<string, byte[]> ReadZip(Stream stream)
+    {
+        using var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read);
+        return zip.Entries.ToDictionary(e => e.FullName, e =>
+        {
+            using var s = e.Open();
+            using var copy = new MemoryStream();
+            s.CopyTo(copy);
+            return copy.ToArray();
+        });
+    }
+
+    [Fact]
+    public async Task Zip_export_packs_markdown_and_all_attachments()
+    {
+        var dir = NewSaveDir();
+        var path = Path.Combine(dir, "page.zip");
+        var api = PageWithAttachments();
+        var result = await new ConfluenceService(api).ExportPageAsync("7", path, null, Ct);
+
+        Assert.Equal($"Saved 7 'Existing title' v4 to {Path.GetFullPath(path)} (1 KB, 8 attachments, 2 not included).", result);
+        Dictionary<string, byte[]> entries;
+        await using (var file = File.OpenRead(path))
+        {
+            entries = ReadZip(file);
+        }
+
+        Assert.Equal(["Existing title.md", "attachments/arch diagram (v2).png", "attachments/Arch Diagram (v2)-2.PNG", "attachments/Overview.drawio",
+            "attachments/Overview.png", "attachments/other.png", "attachments/spec.pdf", "attachments/notes.txt", "attachments/unused.xlsx"], entries.Keys);
+        Assert.Equal([1, 2, 3], entries["attachments/arch diagram (v2).png"]);
+        Assert.Equal([8], entries["attachments/Overview.drawio"]);
+        var md = System.Text.Encoding.UTF8.GetString(entries["Existing title.md"]);
+        Assert.StartsWith("---\nid: 7\ntitle: Existing title\nversion: 4\n---\nLook:", md);
+        Assert.Contains("![Arch](attachments/arch%20diagram%20%28v2%29.png)", md);
+        Assert.Contains("![](attachments/Arch%20Diagram%20%28v2%29-2.PNG)", md);
+        Assert.Contains("![](gone.png)", md);
+        Assert.Contains("![](other.png)", md);
+        Assert.Contains("![](https://img.example/x.png)", md);
+        Assert.Contains("Read [the spec](attachments/spec.pdf) and [notes.txt](attachments/notes.txt).", md);
+        Assert.Contains("**[Confluence Macro: drawio | diagramName=Overview]**", md);
+        Assert.Contains("![Overview](attachments/Overview.png)", md);
+
+        // Re-exporting replaces the earlier zip; another zip is kept unless overwrite is set.
+        await new ConfluenceService(api).ExportPageAsync("7", path, null, Ct);
+        var foreign = Path.Combine(dir, "foreign.zip");
+        await using (var f = File.Create(foreign))
+        using (var zip = new System.IO.Compression.ZipArchive(f, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            zip.CreateEntry("readme.md");
+        }
+
+        await Assert.ThrowsAsync<ArgumentException>(() => new ConfluenceService(api).ExportPageAsync("7", foreign, null, Ct));
+        await new ConfluenceService(api).ExportPageAsync("7", foreign, null, overwrite: true, Ct);
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
+    public async Task Zip_export_needs_markdown_and_md_export_downloads_nothing()
+    {
+        var api = PageWithAttachments();
+        var dir = NewSaveDir();
+        await Assert.ThrowsAsync<ArgumentException>(() => new ConfluenceService(api).ExportPageAsync("7", Path.Combine(dir, "p.zip"), "storage", Ct));
+        await new ConfluenceService(api).ExportPageAsync("7", Path.Combine(dir, "p.md"), null, Ct);
+        Assert.Equal(0, api.AttachmentListings);
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
+    public async Task Settings_download_is_a_zip_only_when_the_page_has_attachments()
+    {
+        var md = await new ConfluenceService(new FakeAdapter()).DownloadPageAsync("7", Ct);
+        Assert.Equal("Existing title.md", md.FileName);
+
+        var zip = await new ConfluenceService(PageWithAttachments()).DownloadPageAsync("7", Ct);
+        Assert.Equal(("Existing title.zip", "application/zip"), (zip.FileName, zip.ContentType));
+        Assert.Contains("attachments/unused.xlsx", ReadZip(new MemoryStream(zip.Content)).Keys);
+    }
+
+    [Theory]
+    [InlineData("Plain title", "Plain title")]
+    [InlineData("Plan: Q1", "\"Plan: Q1\"")]
+    [InlineData("C# #tips", "\"C# #tips\"")]
+    [InlineData("[Draft] \"x\"", "\"[Draft] \\\"x\\\"\"")]
+    [InlineData("true", "\"true\"")]
+    [InlineData("2026 roadmap", "\"2026 roadmap\"")]
+    public async Task Front_matter_title_stays_valid_yaml(string title, string yaml)
+    {
+        var api = new FakeAdapter();
+        api.Page = api.Page with { Title = title };
+        Assert.StartsWith($"---\nid: 7\ntitle: {yaml}\nversion: 4\n---\n", await new ConfluenceService(api).GetPageAsync("7", null, Ct));
+    }
+
+    [Fact]
+    public async Task Exports_write_out_the_table_of_contents_but_get_page_keeps_the_macro()
+    {
+        var api = new FakeAdapter();
+        api.Page = api.Page with
+        {
+            StorageBody = "<p><ac:structured-macro ac:name=\"toc\"><ac:parameter ac:name=\"maxLevel\">3</ac:parameter></ac:structured-macro></p>"
+                + "<h1>Intro</h1><h2>Why?</h2><h4>Too deep</h4><h2>How it works</h2><h3>Step 1: C# [x]</h3><h1>Intro</h1>"
+            + "<p>See <ac:link ac:anchor=\"Existingtitle-Howitworks\" /> and <ac:link ac:anchor=\"Why?\"><ac:plain-text-link-body><![CDATA[why]]></ac:plain-text-link-body></ac:link>"
+            + " and <ac:link ac:anchor=\"nowhere\" />.</p>",
+        };
+        var svc = new ConfluenceService(api);
+
+        Assert.Contains("**[Confluence Macro: toc | maxLevel=3]**", await svc.GetPageAsync("7", null, Ct));
+
+        var md = System.Text.Encoding.UTF8.GetString((await svc.DownloadPageAsync("7", Ct)).Content);
+        Assert.Equal("---\nid: 7\ntitle: Existing title\nversion: 4\n---\n"
+            + "- [Intro](#Intro)\n  - [Why?](#Why%3F)\n  - [How it works](#How%20it%20works)\n    - [Step 1: C# \\[x]](#Step%201%20C%20x)\n- [Intro](#Intro)\n\n"
+            + "# Intro\n\n## Why?\n\n#### Too deep\n\n## How it works\n\n### Step 1: C# \\[x]\n\n# Intro\n\n"
+            + "See [How it works](#How%20it%20works) and [why](#Why%3F) and [nowhere](#nowhere).", md);
+
+        var dir = NewSaveDir();
+        var path = Path.Combine(dir, "p.md");
+        await svc.ExportPageAsync("7", path, null, Ct);
+        Assert.Equal(md, await File.ReadAllTextAsync(path, Ct));
         Directory.Delete(dir, recursive: true);
     }
 

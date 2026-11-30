@@ -102,6 +102,60 @@ public abstract partial class ConfluenceAdapterBase(IHttpClientFactory httpClien
         return new ConfluenceAttachment(a.Id ?? string.Empty, a.Title ?? fileName, a.Version?.Number ?? 1);
     }
 
+    private const int AttachmentPageSize = 100;
+    private const int MaxAttachments = 2000;
+
+    /// <summary>v1 <c>GET content/{id}/child/attachment</c>, identical on Cloud and Data Center.</summary>
+    public async Task<IReadOnlyList<ConfluenceAttachmentFile>> GetAttachmentsAsync(string pageId, CancellationToken ct)
+    {
+        var files = new List<ConfluenceAttachmentFile>();
+        for (var start = 0; start < MaxAttachments; start += AttachmentPageSize)
+        {
+            var list = await GetAsync($"{RestApiPrefix}content/{Uri.EscapeDataString(pageId)}/child/attachment?limit={AttachmentPageSize}&start={start}",
+                ConfluenceJsonContext.Default.V1ContentList, ct).ConfigureAwait(false);
+            foreach (var a in list.Results)
+            {
+                if (!string.IsNullOrEmpty(a.Title) && a.Links?.Download is { Length: > 0 } download)
+                {
+                    files.Add(new ConfluenceAttachmentFile(a.Title, a.Extensions?.MediaType, a.Extensions?.FileSize, download));
+                }
+            }
+
+            if (list.Results.Count < AttachmentPageSize)
+            {
+                break;
+            }
+        }
+
+        return files;
+    }
+
+    /// <summary>
+    /// Fetches <c>/download/attachments/…</c> relative to the Confluence root (<c>wiki/</c> on Cloud, the context path
+    /// on Data Center). Only server-relative links are followed, so the credentials never go to another host.
+    /// </summary>
+    public async Task<byte[]> DownloadAttachmentAsync(ConfluenceAttachmentFile attachment, long maxBytes, CancellationToken ct)
+    {
+        var link = attachment.DownloadPath;
+        if (!link.StartsWith('/') || link.StartsWith("//", StringComparison.Ordinal) || link.Contains('\\', StringComparison.Ordinal))
+        {
+            throw new ConfluenceApiException(HttpStatusCode.BadRequest, $"Attachment '{attachment.Title}' has an unexpected download link.");
+        }
+
+        var root = RestApiPrefix[..^"rest/api/".Length];
+        using var request = new HttpRequestMessage(HttpMethod.Get, root + link.TrimStart('/'));
+        request.Headers.Authorization = authorization;
+        using var response = await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await CreateErrorAsync(response, ct).ConfigureAwait(false);
+        }
+
+        return await Core.Http.BoundedContent.ReadAsBytesAsync(response.Content, maxBytes,
+            () => new ConfluenceApiException(HttpStatusCode.RequestEntityTooLarge, $"Attachment '{attachment.Title}' is larger than {maxBytes / (1024 * 1024)} MB."), ct)
+            .ConfigureAwait(false);
+    }
+
     protected async Task<T> GetAsync<T>(string path, JsonTypeInfo<T> typeInfo, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, path);

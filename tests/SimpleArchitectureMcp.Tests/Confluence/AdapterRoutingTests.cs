@@ -117,4 +117,32 @@ public class AdapterRoutingTests
         Assert.Contains("<mxfile/>", request.Body);
         Assert.Contains("name=\"minorEdit\"", request.Body);
     }
+
+    [Theory]
+    [InlineData("https://acme.atlassian.net/wiki", "a@b.c", "/wiki")]
+    [InlineData("https://wiki.corp/confluence", null, "/confluence")]
+    public async Task Attachments_are_listed_and_downloaded_relative_to_the_confluence_root(string baseUrl, string? email, string root)
+    {
+        var (api, http) = Create(baseUrl, email);
+        http.On("GET", root + "/rest/api/content/42/child/attachment?limit=100&start=0",
+                """{"results":[{"id":"a1","title":"a b.png","extensions":{"mediaType":"image/png","fileSize":3},"_links":{"download":"/download/attachments/42/a%20b.png?version=1&api=v2"}},{"id":"a2","title":"nolink"}]}""")
+            .On("GET", root + "/download/attachments/42/a%20b.png?version=1&api=v2", "PNG", mediaType: "image/png");
+
+        var files = await api.GetAttachmentsAsync("42", Ct);
+        var file = Assert.Single(files);
+        Assert.Equal(new ConfluenceAttachmentFile("a b.png", "image/png", 3, "/download/attachments/42/a%20b.png?version=1&api=v2"), file);
+        Assert.Equal("PNG"u8.ToArray(), await api.DownloadAttachmentAsync(file, 1024, Ct));
+        await Assert.ThrowsAsync<ConfluenceApiException>(() => api.DownloadAttachmentAsync(file, 2, Ct)); // over the limit
+    }
+
+    [Theory]
+    [InlineData("https://evil.example/x.png")]
+    [InlineData("//evil.example/x.png")]
+    [InlineData("download/x.png")]
+    public async Task Attachment_downloads_never_leave_the_confluence_host(string link)
+    {
+        var (api, http) = Create("https://acme.atlassian.net/wiki", "a@b.c");
+        await Assert.ThrowsAsync<ConfluenceApiException>(() => api.DownloadAttachmentAsync(new ConfluenceAttachmentFile("x.png", null, null, link), 1024, Ct));
+        Assert.Empty(http.Requests);
+    }
 }

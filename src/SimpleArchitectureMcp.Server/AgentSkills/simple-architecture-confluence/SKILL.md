@@ -21,7 +21,7 @@ Read (no confirmation):
 - `search --query "<CQL or text>" [--space-key KEY] [--limit 10]`: `id | title | space | updated` plus excerpt.
 - `get-page --page-id 123 [--body-format storage]`: front matter and Markdown body.
 - `get-children --page-id 123`
-- `export-page --page-id 123 --save-to ./docs/`: saves a `.md` file and returns one line, not the body.
+- `export-page --page-id 123 --save-to ./docs/`: saves a `.md` file and returns one line, not the body. `--save-to ./docs/page.zip` also packs all the page's attachments (Markdown links to `attachments/…`).
 
 Write (changes Confluence):
 - `create-page --space-key KEY --title "..." --body-file page.md [--parent-id 123]`

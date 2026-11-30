@@ -20,6 +20,18 @@ public class StorageToMarkdownTests
         Assert.Equal("See [the docs](<https://example.com/a b>)\\\nnext line", md);
     }
 
+    [Theory]
+    [InlineData("<p>a<br/></p>", "a")]
+    [InlineData("<p><br/>a</p>", "a")]
+    [InlineData("<p>a<br/><br/><br/>b</p>", "a\\\nb")]
+    [InlineData("<p>a <br/> <br/> b</p>", "a\\\nb")]
+    [InlineData("<p><strong>a<br/></strong>b</p>", "**a**\\\nb")]
+    [InlineData("<p><br/></p><p>a</p>", "a")]
+    [InlineData("<ul><li>a<br/></li></ul>", "- a")]
+    [InlineData("<table><tr><td>a<br/></td><td>b<br/>c</td></tr></table>", "| a | b<br>c |\n| --- | --- |")]
+    public void Line_breaks_never_leave_a_dangling_backslash(string storage, string expected) =>
+        Assert.Equal(expected, Md(storage));
+
     [Fact]
     public void Html_entities_are_decoded_and_nbsp_collapsed()
     {
