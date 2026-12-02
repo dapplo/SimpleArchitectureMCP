@@ -1,17 +1,8 @@
-using System.Text.Json;
 using SimpleArchitectureMcp.Server.Core.Telemetry;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
-using Polly.CircuitBreaker;
-using Polly.Timeout;
 
 namespace SimpleArchitectureMcp.Server.Core.Tools;
-
-/// <summary>Marks an exception whose message is written for the model: short, actionable, no secrets.</summary>
-public interface IToolError;
-
-/// <summary>A tool error saying that a module is not (validly) configured; the CLI maps it to its own exit code.</summary>
-public interface INotConfiguredError : IToolError;
 
 /// <summary>
 /// One error policy for every tool. Expected failures (bad input, API errors, timeouts, unreachable hosts, unexpected
@@ -50,33 +41,13 @@ public static class ToolErrors
         }
     }
 
-    /// <summary>
-    /// The message for an expected failure, or null when <paramref name="ex"/> is a bug or a cancellation by the caller.
-    /// </summary>
-    /// <param name="ct">The call's token: a cancellation it did not ask for is a timeout.</param>
-    public static string? Describe(Exception ex, string service, CancellationToken ct) => ex switch
-    {
-        McpException => null,                                    // already a tool error
-        IToolError or ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException or TimeoutException
-            or System.Xml.XmlException => ex.Message,
-        TimeoutRejectedException => $"{service} did not answer in time. Try again, ask for less, or raise TimeoutSeconds.",
-        BrokenCircuitException => $"{service} failed several times in a row, so calls pause for a few seconds. Try again shortly.",
-        HttpRequestException http => $"{service} request failed: {Innermost(http)}",
-        JsonException => $"{service} sent an unexpected response (not the expected JSON). Check the base URL: a login page, VPN or proxy may be answering instead.",
-        // HttpClient and our own deadlines surface as cancellations; a call the client cancelled stays cancelled.
-        OperationCanceledException when !ct.IsCancellationRequested => $"{service} did not answer in time. Try again, ask for less, or raise TimeoutSeconds.",
-        _ => null,
-    };
-
-    /// <summary>"The SSL connection could not be established, see inner exception." is no help; the inner message is.</summary>
-    private static string Innermost(HttpRequestException ex)
-    {
-        Exception e = ex;
-        while (e.InnerException is { } inner && e.Message.Contains("inner exception", StringComparison.OrdinalIgnoreCase))
+    /// <summary>The message for an expected failure (see <see cref="ErrorText"/>); null for a bug, a cancellation or an existing tool error.</summary>
+    public static string? Describe(Exception ex, string service, CancellationToken ct) =>
+        ex switch
         {
-            e = inner;
-        }
-
-        return e.Message;
-    }
+            McpException => null,                                    // already a tool error
+            Polly.Timeout.TimeoutRejectedException => $"{service} did not answer in time. Try again, ask for less, or raise TimeoutSeconds.",
+            Polly.CircuitBreaker.BrokenCircuitException => $"{service} failed several times in a row, so calls pause for a few seconds. Try again shortly.",
+            _ => ErrorText.Describe(ex, service, ct),
+        };
 }

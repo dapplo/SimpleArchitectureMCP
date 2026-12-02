@@ -1,6 +1,8 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/SimpleArchitectureMcp.AppHost/SimpleArchitectureMcp.AppHost.csproj" />
+    <Project Path="src/SimpleArchitectureMcp.Cli/SimpleArchitectureMcp.Cli.csproj" />
+    <Project Path="src/SimpleArchitectureMcp.Core/SimpleArchitectureMcp.Core.csproj" />
     <Project Path="src/SimpleArchitectureMcp.Server/SimpleArchitectureMcp.Server.csproj" />
   </Folder>
   <Folder Name="/benchmarks/">

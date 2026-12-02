@@ -1,0 +1,11 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <!-- One build per system (-p:SkillModule=...): separate obj/bin folders, set before the SDK so they take effect. -->
+  <PropertyGroup>
+    <SkillModule Condition="'$(SkillModule)' == ''">jira</SkillModule>
+    <BaseIntermediateOutputPath>obj\$(SkillModule)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin\$(SkillModule)\</BaseOutputPath>
+    <!-- The other systems' obj folders sit inside this one: keep their generated sources out of the build. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+  </PropertyGroup>
+</Project>

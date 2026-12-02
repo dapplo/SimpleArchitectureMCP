@@ -47,10 +47,8 @@
     <EmbeddedResource Include="Skills\**\*" LogicalName="skills/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
-  <!-- Downloadable Agent Skills for agents without MCP (Core/Skills/AgentSkillPackages): written out by
-       `skill install` / `skill package` and the settings page; their wrappers call the Skill CLI. -->
   <ItemGroup>
-    <EmbeddedResource Include="AgentSkills\**\*" LogicalName="agent-skills/%(RecursiveDir)%(Filename)%(Extension)" />
+    <ProjectReference Include="..\SimpleArchitectureMcp.Core\SimpleArchitectureMcp.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>

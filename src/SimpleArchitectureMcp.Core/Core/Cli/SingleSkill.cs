@@ -1,0 +1,433 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration.Memory;
+using SimpleArchitectureMcp.Server.Core.Modules;
+using SimpleArchitectureMcp.Server.Core.Security;
+using SimpleArchitectureMcp.Server.Core.Skills;
+
+namespace SimpleArchitectureMcp.Server.Core.Cli;
+
+/// <summary>
+/// A single-system Skill CLI (<c>simple-architecture-jira</c>, ...) that lives inside its own skill folder:
+/// <code>
+/// simple-architecture-jira/      the skill folder, ignored by git (.gitignore: *)
+///   SKILL.md                     runs bin/simple-architecture-jira by its full path
+///   bin/simple-architecture-jira the program (this one)
+///   config.json                  URLs and other settings, no secrets
+/// </code>
+/// Tokens go to the operating system's credential store (<see cref="CredentialStore"/>), filed under the base URL
+/// they belong to, so a changed URL in config.json finds no token and nothing is sent to another host. Only the user
+/// sets them, with <c>config</c> in a terminal; the agent never sees them.
+/// </summary>
+public static class SingleSkill
+{
+    public const string ConfigFileName = "config.json";
+    public const string BinFolder = "bin";
+
+    private static readonly AsyncLocal<string?> FolderOverride = new();
+
+    /// <summary>Tests: act as if the program were in this skill folder (in the current async flow).</summary>
+    internal static void UseFolder(string? folder) => FolderOverride.Value = folder;
+
+    private static readonly AsyncLocal<string?> ProgramOverride = new();
+
+    /// <summary>Tests: the program <c>install</c> copies (in the current async flow).</summary>
+    internal static void UseProgram(string? path) => ProgramOverride.Value = path;
+
+    /// <summary>The host for one system: no domain argument, settings from the skill folder and the credential store.</summary>
+    public static SkillHost Create(string domain, Action<IServiceCollection, IConfiguration> addModules, IReadOnlyList<CliCommand> commands)
+    {
+        var self = "simple-architecture-" + domain;
+        return new SkillHost(self, addModules, commands)
+        {
+            Domain = domain,
+            Builtins = [SkillCli.Status, Config(self), Install(self)],
+            BuildConfiguration = configure => BuildConfiguration(addModules, configure),
+            SettingsLocation = _ => $"{ConfigFile()}; tokens: {CredentialStore.Current.Name}",
+            ConfigureHint = $"The user runs '{self} config' themselves, in a terminal",
+        };
+    }
+
+    /// <summary>The skill folder: where SKILL.md is, next to or above this program; else the program's own folder.</summary>
+    public static string SkillFolder()
+    {
+        if (FolderOverride.Value is { } folder)
+        {
+            return folder;
+        }
+
+        var dir = new DirectoryInfo(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
+        if (File.Exists(Path.Combine(dir.FullName, "SKILL.md")))
+        {
+            return dir.FullName;
+        }
+
+        return string.Equals(dir.Name, BinFolder, StringComparison.OrdinalIgnoreCase) && dir.Parent is { } parent
+            ? parent.FullName
+            : dir.FullName;
+    }
+
+    public static string ConfigFile() => Path.Combine(SkillFolder(), ConfigFileName);
+
+    /// <summary>Credential store entry of a secret setting: one per module setting and base URL.</summary>
+    internal static (string Service, string Account) CredentialKey(ModuleDescriptor module, ModuleSetting setting, IConfiguration config)
+    {
+        var url = config[$"{module.Section}:BaseUrl"];
+        var account = Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri)
+            ? $"{uri.Scheme}://{uri.Authority}{uri.AbsolutePath.TrimEnd('/')}".ToLowerInvariant()
+            : "default";
+        return ($"simple-architecture-mcp/{module.Section}/{setting.Key}", account);
+    }
+
+    /// <summary>The modules this program was built with (their settings), without building the services.</summary>
+    internal static IReadOnlyList<ModuleDescriptor> Modules(Action<IServiceCollection, IConfiguration> addModules)
+    {
+        var services = new ServiceCollection();
+        addModules(services, new ConfigurationManager());
+        return ModuleRegistry.From(services).Modules;
+    }
+
+    /// <summary>
+    /// config.json in the skill folder, then the tokens from the credential store, then environment variables (CI). An
+    /// appsettings.json in the agent's working directory is never read.
+    /// </summary>
+    internal static ConfigurationManager BuildConfiguration(Action<IServiceCollection, IConfiguration> addModules, Action<ConfigurationManager>? configure)
+    {
+        var config = new ConfigurationManager();
+        config.AddJsonFile(ConfigFile(), optional: true, reloadOnChange: false);
+        configure?.Invoke(config);
+        config.AddEnvironmentVariables();
+
+        var secrets = new Dictionary<string, string?>();
+        foreach (var module in Modules(addModules))
+        {
+            foreach (var setting in module.Settings.Where(s => s.Kind == "secret"))
+            {
+                var key = $"{module.Section}:{setting.Key}";
+                if (!string.IsNullOrEmpty(config[key]))
+                {
+                    continue;   // an environment variable wins
+                }
+
+                try
+                {
+                    var (service, account) = CredentialKey(module, setting, config);
+                    if (CredentialStore.Current.Read(service, account) is { } secret)
+                    {
+                        secrets[key] = secret;
+                    }
+                }
+                catch (CredentialStoreException ex)
+                {
+                    Console.Error.WriteLine($"warn: {ex.Message}");
+                }
+            }
+        }
+
+        config.Sources.Insert(config.Sources.Count - 1, new MemoryConfigurationSource { InitialData = secrets });
+        return config;
+    }
+
+    // --- config ------------------------------------------------------------------------------------------------------
+
+    private static CliCommand Config(string self) => new(SkillCli.Verb, "config", "", self,
+        "The user sets URL, token and other settings (asks in the terminal, tests the connection). Not for agents.",
+        [new("show", CliKind.Bool, "Only show the settings (tokens as set / not set)"),
+         new("clear", CliKind.Bool, "Remove the settings and the stored tokens")],
+        (sp, a, ct) => ConfigAsync(self, sp, a, ct));
+
+    private static async Task<string> ConfigAsync(string self, IServiceProvider sp, CliInvocation a, CancellationToken ct)
+    {
+        var host = SkillCli.Host;
+        var config = sp.GetRequiredService<IConfiguration>();
+        var modules = sp.GetRequiredService<ModuleRegistry>().Modules;
+        var store = CredentialStore.Current;
+        if (a.Bool("show"))
+        {
+            return Show(modules, config, store);
+        }
+
+        if (a.Bool("clear"))
+        {
+            foreach (var module in modules)
+            {
+                foreach (var setting in module.Settings.Where(s => s.Kind == "secret"))
+                {
+                    var (service, account) = CredentialKey(module, setting, config);
+                    store.Delete(service, account);
+                }
+            }
+
+            File.Delete(ConfigFile());
+            return $"Removed {ConfigFile()} and the stored tokens.";
+        }
+
+        if (Console.IsInputRedirected)
+        {
+            throw new CliUsageException(
+                $"'{self} config' asks for tokens, so the user runs it themselves in a terminal. Agents: don't run it, and never ask for tokens.");
+        }
+
+        var file = ConfigFile();
+        var root = File.Exists(file) && JsonNode.Parse(await File.ReadAllTextAsync(file, ct).ConfigureAwait(false)) is JsonObject existing ? existing : [];
+        var newSecrets = new List<(ModuleDescriptor Module, ModuleSetting Setting, string Value)>();
+        Console.Error.WriteLine($"Settings for {self} (Enter keeps the value in brackets). They are saved in {file}; tokens in {store.Name}.");
+        foreach (var module in modules)
+        {
+            Console.Error.WriteLine();
+            Console.Error.WriteLine(module.Title);
+            if (root[module.Section] is not JsonObject section)
+            {
+                root[module.Section] = section = [];
+            }
+
+            foreach (var setting in module.Settings.Where(s => s.Kind != "secret"))
+            {
+                var current = section[setting.Key]?.GetValue<string>() ?? config[$"{module.Section}:{setting.Key}"];
+                var value = Ask(setting, current);
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    section.Remove(setting.Key);
+                }
+                else
+                {
+                    section[setting.Key] = value.Trim();
+                }
+            }
+
+            // Tokens are filed under the (possibly new) base URL: a token for another URL is never reused.
+            var updated = new ConfigurationManager();
+            updated.AddInMemoryCollection(section.Select(p => KeyValuePair.Create($"{module.Section}:{p.Key}", (string?)p.Value?.GetValue<string>())));
+            foreach (var setting in module.Settings.Where(s => s.Kind == "secret"))
+            {
+                var (service, account) = CredentialKey(module, setting, updated);
+                var saved = store.Read(service, account) is not null;
+                var value = AskSecret(setting, saved);
+                if (!string.IsNullOrEmpty(value))
+                {
+                    newSecrets.Add((module, setting, value));
+                }
+            }
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await File.WriteAllTextAsync(file, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n", ct).ConfigureAwait(false);
+        var fresh = BuildConfigurationFromFile(file);
+        foreach (var (module, setting, value) in newSecrets)
+        {
+            var (service, account) = CredentialKey(module, setting, fresh);
+            store.Write(service, account, value);
+        }
+
+        var text = new StringBuilder($"Saved {file}").Append(newSecrets.Count > 0 ? $"; token(s) in {store.Name}." : ".");
+        text.AppendLine().Append(await TestAsync(host, ct).ConfigureAwait(false));
+        return text.ToString();
+    }
+
+    private static ConfigurationManager BuildConfigurationFromFile(string file)
+    {
+        var config = new ConfigurationManager();
+        config.AddJsonFile(file, optional: true, reloadOnChange: false);
+        return config;
+    }
+
+    /// <summary>Builds the services from the saved settings and runs each module's connection test.</summary>
+    private static async Task<string> TestAsync(SkillHost host, CancellationToken ct)
+    {
+        var config = BuildConfiguration(host.AddModules, null);
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(config);
+        services.AddLogging();
+        host.AddModules(services, config);
+        await using var sp = services.BuildServiceProvider();
+        var lines = new List<string>();
+        foreach (var module in sp.GetRequiredService<ModuleRegistry>().Modules)
+        {
+            var status = module.Status(sp);
+            if (!status.Active)
+            {
+                lines.Add($"{module.Title}: not configured ({status.Message}).");
+                continue;
+            }
+
+            if (module.Test is null)
+            {
+                lines.Add($"{module.Title}: {status.Message}");
+                continue;
+            }
+
+            try
+            {
+                lines.Add($"{module.Title}: {await module.Test(sp, ct).ConfigureAwait(false)}");
+            }
+            catch (Exception ex) when (Tools.ErrorText.Describe(ex, module.Title, ct) is { } message)
+            {
+                lines.Add($"{module.Title}: test failed: {message}");
+            }
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    private static string Show(IReadOnlyList<ModuleDescriptor> modules, IConfiguration config, CredentialStore store)
+    {
+        var text = new StringBuilder($"settings: {ConfigFile()}").AppendLine();
+        foreach (var module in modules)
+        {
+            foreach (var setting in module.Settings)
+            {
+                var key = $"{module.Section}:{setting.Key}";
+                string shown;
+                if (setting.Kind != "secret")
+                {
+                    shown = config[key] is { Length: > 0 } v ? v : "(not set)";
+                }
+                else if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(key.Replace(":", "__", StringComparison.Ordinal))))
+                {
+                    shown = "set (environment variable)";
+                }
+                else
+                {
+                    var (service, account) = CredentialKey(module, setting, config);
+                    shown = store.Read(service, account) is null ? "(not set)" : $"set ({store.Name})";
+                }
+
+                text.Append(key).Append(" = ").AppendLine(shown);
+            }
+        }
+
+        return text.ToString().TrimEnd();
+    }
+
+    private static string? Ask(ModuleSetting setting, string? current)
+    {
+        var options = setting.Options is { Count: > 0 } o ? $" ({string.Join('/', o)})" : string.Empty;
+        Console.Error.Write($"  {setting.Label}{options}{(setting.Required ? " *" : "")}{(string.IsNullOrEmpty(current) ? "" : $" [{current}]")}: ");
+        var line = Console.ReadLine()?.Trim();
+        if (string.IsNullOrEmpty(line))
+        {
+            return current;
+        }
+
+        if (line == "-")
+        {
+            return null;   // "-" clears an optional value
+        }
+
+        if (setting.Options is { Count: > 0 } choices && choices.FirstOrDefault(c => c.Equals(line, StringComparison.OrdinalIgnoreCase)) is not { } choice)
+        {
+            Console.Error.WriteLine($"    Pick one of {string.Join(", ", choices)}.");
+            return Ask(setting, current);
+        }
+        else if (setting.Options is { Count: > 0 } list)
+        {
+            return list.First(c => c.Equals(line, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return line;
+    }
+
+    /// <summary>Reads a token without echoing it.</summary>
+    private static string? AskSecret(ModuleSetting setting, bool saved)
+    {
+        Console.Error.Write($"  {setting.Label}{(setting.Required ? " *" : "")}{(saved ? " [saved; Enter keeps it]" : "")}: ");
+        var value = new StringBuilder();
+        while (true)
+        {
+            var key = Console.ReadKey(intercept: true);
+            if (key.Key == ConsoleKey.Enter)
+            {
+                break;
+            }
+
+            if (key.Key == ConsoleKey.Backspace)
+            {
+                if (value.Length > 0)
+                {
+                    value.Length--;
+                }
+
+                continue;
+            }
+
+            if (!char.IsControl(key.KeyChar))
+            {
+                value.Append(key.KeyChar);
+            }
+        }
+
+        Console.Error.WriteLine(value.Length > 0 ? "(entered)" : string.Empty);
+        return value.Length > 0 ? value.ToString().Trim() : null;
+    }
+
+    // --- install ----------------------------------------------------------------------------------------------------
+
+    private static CliCommand Install(string self) => new(SkillCli.Verb, "install", "", self,
+        "Install this skill (SKILL.md, this program, .gitignore) into a coding agent's skills folder.",
+        [new("client", CliKind.Text, "Which agent", Choices: [.. AgentSkillClients.All.Select(c => c.Key)]),
+         new("scope", CliKind.Text, "user (all projects) or project", Default: "user", Choices: ["user", "project"]),
+         new("project-dir", CliKind.Text, "Project root for --scope project", Default: "."),
+         new("dir", CliKind.Text, "Install into this skills folder instead"),
+         new("force", CliKind.Bool, "Replace a folder of the same name that isn't ours")],
+        (sp, a, ct) => Task.FromResult(InstallSelf(self, a)));
+
+    private static string InstallSelf(string self, CliInvocation a)
+    {
+        var client = a.Text("client") is { } key ? AgentSkillClients.Find(key) : null;
+        if (client is null && a.Text("dir") is not { Length: > 0 })
+        {
+            throw new CliUsageException("Name the agent with --client, or the skills folder with --dir.");
+        }
+
+        var root = a.Text("dir") is { Length: > 0 } dir
+            ? Path.GetFullPath(dir)
+            : AgentSkillClients.Folder(client!, a.RequiredText("scope") == "project" ? a.RequiredText("project-dir") : null);
+        var skill = AgentSkillPackages.LoadEmbedded().FirstOrDefault(s => s.Name == self)
+                    ?? throw new InvalidDataException($"{self} has no embedded skill.");
+        var folder = Path.Combine(root, skill.Name);
+        var existed = Directory.Exists(folder);
+        if (existed)
+        {
+            var skillMd = Path.Combine(folder, "SKILL.md");
+            var ours = File.Exists(skillMd) && File.ReadAllText(skillMd).Contains(AgentSkillPackages.Marker, StringComparison.Ordinal);
+            if (!ours && !a.Bool("force"))
+            {
+                throw new IOException($"{folder} exists and is not a simple-architecture-mcp skill. Remove it, or pass --force to replace it.");
+            }
+        }
+
+        var source = ProgramOverride.Value ?? AgentSkillPackages.ThisExecutable() ?? throw new InvalidOperationException("Run the published program to install it (not 'dotnet run').");
+        var program = Path.Combine(folder, BinFolder, Path.GetFileName(source));
+        Directory.CreateDirectory(Path.GetDirectoryName(program)!);
+        if (!string.Equals(Path.GetFullPath(source), Path.GetFullPath(program), OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase))
+        {
+            File.Copy(source, program, overwrite: true);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(program, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                                              | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            }
+        }
+
+        foreach (var file in AgentSkillPackages.StandaloneFilesOf(skill, program))
+        {
+            var path = Path.Combine(folder, file.Path.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, file.Content);
+        }
+
+        var command = AgentSkillPackages.Command(program);
+        var text = new StringBuilder($"{(existed ? "updated" : "installed")} {skill.Name} | {folder}").AppendLine();
+        text.Append(File.Exists(Path.Combine(folder, ConfigFileName))
+            ? $"Settings kept ({ConfigFileName}). "
+            : $"Next, in a terminal: {command} config   (URL and token; the token goes to {CredentialStore.Current.Name}). ");
+        text.Append("The folder ignores itself in git (.gitignore).");
+        if (client is not null)
+        {
+            text.AppendLine().Append("Start a new ").Append(client.Title).Append(" session to load it. ").Append(client.Activation);
+        }
+
+        return text.ToString();
+    }
+}

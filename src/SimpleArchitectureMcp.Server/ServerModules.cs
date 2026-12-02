@@ -19,6 +19,7 @@ public static class ServerModules
 
     public static IMcpServerBuilder AddAllModules(this IMcpServerBuilder mcp, IConfiguration configuration, DevToolsJson json)
     {
+        Core.Http.ModuleHttpClientExtensions.Resilience = Core.Http.PollyResilience.Add;   // a long-running server: full Polly pipeline
         mcp.AddConfluenceModule(configuration, json.McpOptions);
         mcp.AddJiraModule(configuration, json.McpOptions);
         mcp.AddGitHubModule(configuration, json.McpOptions);

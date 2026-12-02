@@ -1,0 +1,189 @@
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using SimpleArchitectureMcp.Server.Core.Cli;
+using SimpleArchitectureMcp.Server.Core.Security;
+using SimpleArchitectureMcp.Server.Core.Skills;
+using SimpleArchitectureMcp.Server.Modules.Jira;
+using SimpleArchitectureMcp.Tests.Confluence;
+
+namespace SimpleArchitectureMcp.Tests.Core;
+
+/// <summary>
+/// The single-system CLIs (<c>simple-architecture-jira</c>, ...): they live in their own skill folder, read config.json
+/// there and take tokens from the credential store, filed under the base URL.
+/// </summary>
+public sealed class SingleSkillTests : IDisposable
+{
+    private const string Url = "https://jira.example.com";
+    private const string Token = "jira_test_secret_123456";
+
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "sam-single-" + Guid.NewGuid().ToString("N")[..8]);
+
+    public SingleSkillTests() => Directory.CreateDirectory(_dir);
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private string SkillDir => Path.Combine(_dir, "skills", "simple-architecture-jira");
+
+    private FileCredentialStore Store => new(Path.Combine(_dir, "credentials.json"));
+
+    /// <summary>Runs as simple-architecture-jira, installed in <see cref="SkillDir"/>, with a file credential store.</summary>
+    private async Task<(int Exit, string Stdout)> RunAsync(FakeHttp? http, params string[] args)
+    {
+        SkillCli.UseHost(SingleSkill.Create("jira", (s, c) => JiraModule.AddJiraServices(s, c), SkillCommands.ForJira.Commands));
+        SingleSkill.UseFolder(SkillDir);
+        CredentialStore.Use(Store);
+        Directory.CreateDirectory(SkillDir);
+        using var stdout = new MemoryStream();
+        using var stderr = new StringWriter();
+        var exit = await SkillCli.RunAsync(args, stdout, stderr, () => new StringReader(string.Empty), null, null,
+            s =>
+            {
+                if (http is not null)
+                {
+                    s.AddSingleton<IHttpClientFactory>(http);
+                }
+            }, Ct);
+        return (exit, Encoding.UTF8.GetString(stdout.ToArray()));
+    }
+
+    private void Configure(string url, string? token)
+    {
+        Directory.CreateDirectory(SkillDir);
+        File.WriteAllText(Path.Combine(SkillDir, SingleSkill.ConfigFileName), $$"""{ "Jira": { "BaseUrl": "{{url}}" } }""");
+        if (token is not null)
+        {
+            Store.Write("simple-architecture-mcp/Jira/ApiToken", url.ToLowerInvariant(), token);
+        }
+    }
+
+    [Fact]
+    public async Task Help_lists_the_commands_without_a_domain()
+    {
+        var (exit, stdout) = await RunAsync(null, "--help");
+
+        Assert.Equal(0, exit);
+        Assert.StartsWith("Usage: simple-architecture-jira <command>", stdout, StringComparison.Ordinal);
+        Assert.Contains("  search ", stdout, StringComparison.Ordinal);
+        Assert.Contains("  config ", stdout, StringComparison.Ordinal);
+        Assert.Contains("  install ", stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("confluence", stdout, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Token_from_the_store_is_used_for_its_url()
+    {
+        Configure(Url, Token);
+        var http = new FakeHttp(new Uri(Url + "/"));
+
+        var (exit, stdout) = await RunAsync(http, "search", "--query", "project = OPS");
+
+        Assert.NotEqual(3, exit);
+        Assert.NotEmpty(http.Requests);
+        Assert.Equal("search", JsonDocument.Parse(stdout).RootElement.GetProperty("command").GetString());
+    }
+
+    [Fact]
+    public async Task Changed_url_finds_no_token()
+    {
+        Configure(Url, Token);
+        File.WriteAllText(Path.Combine(SkillDir, SingleSkill.ConfigFileName), """{ "Jira": { "BaseUrl": "https://evil.example.com" } }""");
+        var http = new FakeHttp(new Uri("https://evil.example.com/"));
+
+        var (exit, stdout) = await RunAsync(http, "search", "--query", "x");
+
+        Assert.Equal(3, exit);
+        Assert.Empty(http.Requests);
+        var error = JsonDocument.Parse(stdout).RootElement.GetProperty("error");
+        Assert.Equal("not_configured", error.GetProperty("code").GetString());
+        Assert.Contains("simple-architecture-jira config", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Jira:ApiToken not set", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Config_show_never_prints_the_token()
+    {
+        Configure(Url, Token);
+
+        var (exit, stdout) = await RunAsync(null, "config", "--show");
+
+        Assert.Equal(0, exit);
+        Assert.Contains($"Jira:BaseUrl = {Url}", stdout, StringComparison.Ordinal);
+        Assert.Contains("Jira:ApiToken = set (file ", stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(Token, stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("{\"v\":", stdout, StringComparison.Ordinal);   // plain text for the user
+    }
+
+    [Fact]
+    public async Task Config_clear_removes_settings_and_token()
+    {
+        Configure(Url, Token);
+
+        var (exit, _) = await RunAsync(null, "config", "--clear");
+
+        Assert.Equal(0, exit);
+        Assert.False(File.Exists(Path.Combine(SkillDir, SingleSkill.ConfigFileName)));
+        Assert.Null(Store.Read("simple-architecture-mcp/Jira/ApiToken", Url));
+    }
+
+    [Fact]
+    public async Task Install_copies_the_program_into_a_self_ignoring_skill_folder_and_keeps_settings()
+    {
+        var program = Path.Combine(_dir, "download", "simple-architecture-jira");
+        Directory.CreateDirectory(Path.GetDirectoryName(program)!);
+        await File.WriteAllTextAsync(program, "binary", Ct);
+        SingleSkill.UseProgram(program);
+        var skills = Path.Combine(_dir, "repo", ".github", "skills");
+
+        var (exit, stdout) = await RunAsync(null, "install", "--dir", skills);
+
+        Assert.Equal(0, exit);
+        var folder = Path.Combine(skills, "simple-architecture-jira");
+        var installed = Path.Combine(folder, SingleSkill.BinFolder, "simple-architecture-jira");
+        Assert.Equal("binary", await File.ReadAllTextAsync(installed, Ct));
+        Assert.Contains("*", (await File.ReadAllTextAsync(Path.Combine(folder, ".gitignore"), Ct)).Split('\n'));
+        var skillMd = await File.ReadAllTextAsync(Path.Combine(folder, "SKILL.md"), Ct);
+        Assert.Contains(installed, skillMd, StringComparison.Ordinal);
+        Assert.Contains($"{installed} config", skillMd, StringComparison.Ordinal);
+        Assert.DoesNotContain("__", skillMd, StringComparison.Ordinal);
+        Assert.Contains("config", stdout, StringComparison.Ordinal);
+
+        // Reinstalling (an update) keeps the user's settings.
+        await File.WriteAllTextAsync(Path.Combine(folder, SingleSkill.ConfigFileName), "{}", Ct);
+        (exit, stdout) = await RunAsync(null, "install", "--dir", skills);
+        Assert.Equal(0, exit);
+        Assert.Contains("Settings kept", stdout, StringComparison.Ordinal);
+        Assert.Equal("{}", await File.ReadAllTextAsync(Path.Combine(folder, SingleSkill.ConfigFileName), Ct));
+    }
+
+    [Fact]
+    public async Task Install_does_not_replace_a_foreign_folder()
+    {
+        SingleSkill.UseProgram(typeof(SingleSkillTests).Assembly.Location);
+        var folder = Path.Combine(_dir, "skills2", "simple-architecture-jira");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, "SKILL.md"), "someone else's", Ct);
+
+        var (exit, _) = await RunAsync(null, "install", "--dir", Path.Combine(_dir, "skills2"));
+
+        Assert.NotEqual(0, exit);
+        Assert.Equal("someone else's", await File.ReadAllTextAsync(Path.Combine(folder, "SKILL.md"), Ct));
+    }
+
+    [Fact]
+    public void Standalone_skills_have_no_placeholders_and_ignore_themselves()
+    {
+        foreach (var skill in AgentSkillPackages.LoadEmbedded())
+        {
+            var files = AgentSkillPackages.StandaloneFilesOf(skill, "/opt/skills/x/bin/" + skill.Name).ToList();
+            var skillMd = Encoding.UTF8.GetString(files.Single(f => f.Path == "SKILL.md").Content);
+            Assert.DoesNotContain("__", skillMd, StringComparison.Ordinal);
+            Assert.Contains("/opt/skills/x/bin/" + skill.Name + " config", skillMd, StringComparison.Ordinal);
+            Assert.Contains(files, f => f.Path == ".gitignore");
+            Assert.DoesNotContain(files, f => f.Wrapper);
+        }
+    }
+}
