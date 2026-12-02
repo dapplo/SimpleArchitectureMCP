@@ -17,7 +17,7 @@ The agent runs the **compiled executable directly**; no script is needed. Each s
 
 ## Install
 
-1. Configure the modules you need on the settings page (`http://localhost:5180/`), as for MCP.
+1. Start simple-architecture-mcp and configure the modules you need on its settings page (`http://localhost:5180/`), as for MCP. The skills don't need the server afterwards: when you're done (and have installed the skills, step 2), click **Stop server** at the bottom of the page.
 2. Install the skills for your agent, in one of these ways:
    * **Settings page → Skills tab:** pick your agent and click **Install**, or **Download .zip** and unzip it into the folder shown.
    * **Command line:** `simple-architecture-mcp skill install --client claude-code` (add `--scope project` to install into the current repository instead of your user folder).

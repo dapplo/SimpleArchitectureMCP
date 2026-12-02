@@ -81,7 +81,7 @@ var store = new SettingsStore(settingsFile, (IConfigurationRoot)app.Configuratio
 app.UseMcpOriginGuard();   // DNS rebinding / browser pages must not reach /mcp
 app.UseOptionalApiKey();
 app.MapGet("/health", (IServiceProvider sp) => new HealthResponse("ok", registry.ActiveModules(sp).ToList()));
-app.MapSettings(store, baseUrl + "mcp");
+app.MapSettings(store, baseUrl + "mcp", canStop: !stdio);
 app.MapMcp("/mcp");
 app.MapMcp("/mcp/{" + ToolScope.RouteKey + "}");   // e.g. /mcp/jira,github: only those tools (see ToolScope)
 

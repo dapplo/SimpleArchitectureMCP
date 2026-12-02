@@ -31,7 +31,7 @@ code,pre{font:12.5px ui-monospace,Menlo,Consolas,monospace}pre{background:var(--
 .pick{display:flex;gap:8px}.pick select{flex:1;min-width:0}.scope{display:flex;gap:4px 14px;flex-wrap:wrap}
 .scope label{display:flex;align-items:center;gap:5px;font-weight:400;font-size:13px;margin:0}.scope input{width:auto;margin:0}
 ul.where{margin:4px 0 0;padding-left:18px;font-size:13px}ul.where code{word-break:break-all}.badge{color:var(--muted);font-size:12px}
-p.foot{color:var(--muted);font-size:12px;margin:8px 0 0}
+.foot{color:var(--muted);font-size:12px;margin:8px 0 0;justify-content:space-between;flex-wrap:nowrap}.foot button{font-size:12px;padding:4px 10px;flex:0 0 auto}
 </style>
 </head>
 <body>
@@ -40,7 +40,7 @@ p.foot{color:var(--muted);font-size:12px;margin:8px 0 0}
 <p class="sub">Local MCP server. Tools of unconfigured modules are hidden, so they cost no tokens.</p>
 <div class="tabs" role="tablist" id="tabs" aria-label="Providers"></div>
 <div id="modules"></div>
-<p class="foot" id="file"></p>
+<div class="foot row" id="foot"><span id="file"></span></div>
 </main>
 <script>
 const $=(t,a={},...c)=>{const e=document.createElement(t);for(const[k,v]of Object.entries(a))k in e?e[k]=v:e.setAttribute(k,v);e.append(...c);return e};
@@ -187,6 +187,12 @@ function tab(m){
   bar.append(tab({name:'skills',label:'Skills'}));box.append(skillsPanel());
   select(tabs[first]?first:r.data.modules.length?r.data.modules[0].name:'clients');
   document.getElementById('file').textContent='Settings are stored in '+r.data.settingsFile;
+  if(r.data.canStop){const stop=$('button',{type:'button',className:'ghost',title:'Skills and the command line keep working; MCP clients using this server lose it'},'Stop server');
+    stop.onclick=async()=>{if(!confirm('Stop simple-architecture-mcp? MCP clients connected to this server lose it until you start it again.'))return;
+      stop.disabled=true;const s=await call('POST','/api/server/stop');
+      if(!s.ok){stop.disabled=false;document.getElementById('file').textContent=s.data.message;return}
+      document.querySelector('main').replaceChildren($('h1',{},'simple-architecture-mcp'),$('p',{className:'sub'},s.data.message+' Your settings are saved; skills and the command line use them without the server.'))};
+    document.getElementById('foot').append(stop)}
 })();
 </script>
 </body>

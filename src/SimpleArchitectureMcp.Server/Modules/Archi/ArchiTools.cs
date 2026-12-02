@@ -8,7 +8,7 @@ using ModelContextProtocol.Server;
 namespace SimpleArchitectureMcp.Server.Modules.Archi;
 
 /// <summary>
-/// The three Archi tools. Images are written to files and only their paths are returned, unless <c>inline</c> asks for
+/// The Archi tools. Images are written to files and only their paths are returned, unless <c>inline</c> asks for
 /// the picture itself: an image costs far more tokens than a path.
 /// </summary>
 [McpServerToolType]
@@ -49,9 +49,18 @@ public sealed class ArchiTools(ArchiService archi)
                 return new CallToolResult { Content = [new TextContentBlock { Text = text.ToString().TrimEnd() }] };
             }
 
-            var rendered = await archi.RenderAsync(file, null, null, cancellationToken).ConfigureAwait(false);
+            var rendered = await archi.RenderCreatedAsync(file, cancellationToken).ConfigureAwait(false);
             return await Result(text, rendered, inline, cancellationToken).ConfigureAwait(false);
         }, cancellationToken);
+
+    [McpServerTool(Name = "archi_capture_layout", Destructive = false, Idempotent = true)]
+    [Description("Copy a layout adjusted by hand in Archi (positions, sizes, nesting per view) into a model JSON file, so archi_create_model reproduces it.")]
+    public Task<string> CaptureLayout(
+        [Description("The adjusted .archimate or exchange .xml")] string file,
+        [Description("Model JSON file to update")] string spec,
+        [Description("Write here instead of spec")] string? path = null,
+        CancellationToken cancellationToken = default) =>
+        ToolErrors.RunAsync("archi_capture_layout", Service, () => archi.CaptureLayoutAsync(file, spec, path, cancellationToken), cancellationToken);
 
     [McpServerTool(Name = "archi_to_drawio")]
     [Description("Convert ArchiMate views to a draw.io file (one page per view, ArchiMate 3 shapes), e.g. for Confluence's draw.io app.")]

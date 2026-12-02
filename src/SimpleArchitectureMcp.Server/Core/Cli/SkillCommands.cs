@@ -153,6 +153,11 @@ public static class SkillCommands
              new("out-dir", CliKind.Text, "Output folder; default the configured one")],
             async (sp, a, ct) => ArchiTools.AppendViews(new StringBuilder(),
                 await Svc<ArchiService>(sp).RenderAsync(a.RequiredText("file"), a.List("view"), a.Text("out-dir"), ct).ConfigureAwait(false))),
+        new(Archi, "capture-layout", "archi_capture_layout", "Archi",
+            "Copy the layout of a model adjusted in Archi (positions, sizes, nesting per view) into the model JSON, so create-model reproduces it.",
+            [new("file", CliKind.Text, "The adjusted .archimate or exchange .xml", Required: true),
+             new("spec", CliKind.Text, "The model JSON file to update", Required: true), new("path", CliKind.Text, "Write here instead of --spec")],
+            (sp, a, ct) => Svc<ArchiService>(sp).CaptureLayoutAsync(a.RequiredText("file"), a.RequiredText("spec"), a.Text("path"), ct)),
         new(Archi, "convert-model", "archi_to_drawio", "Archi", "Convert a model: --to drawio (a page per view), xml (Open Exchange) or archimate.",
             [new("file", CliKind.Text, ".archimate or exchange .xml", Required: true),
              new("to", CliKind.Text, "drawio, xml or archimate", Required: true, Choices: ["drawio", "xml", "archimate"]),
@@ -201,7 +206,7 @@ public static class SkillCommands
         var (file, summary) = await archi.CreateModelAsync(spec, a.Text("path"), a.Bool("overwrite"), ct).ConfigureAwait(false);
         var text = new StringBuilder().Append(file).Append(" (").Append(summary).Append(')').AppendLine();
         return a.Bool("render")
-            ? ArchiTools.AppendViews(text, await archi.RenderAsync(file, null, null, ct).ConfigureAwait(false))
+            ? ArchiTools.AppendViews(text, await archi.RenderCreatedAsync(file, ct).ConfigureAwait(false))
             : text.ToString().TrimEnd();
     }
 

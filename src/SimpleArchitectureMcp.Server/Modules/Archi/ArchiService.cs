@@ -77,6 +77,22 @@ public sealed partial class ArchiService : IDisposable
         return RenderToAsync(input, views, target, cancellationToken);
     }
 
+    /// <summary>
+    /// Renders a model that archi_create_model just wrote. A failure says that the .xml exists, so the caller knows
+    /// what was produced and can run archi_render on it again instead of regenerating it.
+    /// </summary>
+    public async Task<IReadOnlyList<RenderedView>> RenderCreatedAsync(string file, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await RenderAsync(file, null, null, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is ArchiException or IOException && ex is not ArchiNotConfiguredException)
+        {
+            throw new ArchiException($"Wrote {file}, but rendering it failed, so there are no PNGs: {ex.Message}");
+        }
+    }
+
     /// <summary>Renders into <paramref name="target"/>, which the caller has validated (or owns, like a temp folder).</summary>
     private async Task<IReadOnlyList<RenderedView>> RenderToAsync(string input, string[]? views, string target, CancellationToken cancellationToken)
     {
@@ -166,6 +182,64 @@ public sealed partial class ArchiService : IDisposable
         await File.WriteAllTextAsync(file, result.Xml, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
         return (file, result.Pages);
     }
+
+    /// <summary>
+    /// Copies the layout of <paramref name="model"/> (adjusted by hand in Archi) into the model JSON at
+    /// <paramref name="specPath"/>, so that archi_create_model reproduces it. Writes to <paramref name="path"/>,
+    /// default the JSON file itself.
+    /// </summary>
+    public async Task<string> CaptureLayoutAsync(string model, string specPath, string? path, CancellationToken cancellationToken)
+    {
+        Require();
+        var input = ValidateModelPath(model);
+        var specFile = Core.Security.LocalSavePath.Validate(specPath, "model.json", [".json"], "spec");
+        if (!specFile.Exists)
+        {
+            throw new ArgumentException($"File not found: {specFile.FullName}");
+        }
+
+        ArchiModelSpec spec;
+        try
+        {
+            spec = JsonSerializer.Deserialize(await File.ReadAllTextAsync(specFile.FullName, cancellationToken).ConfigureAwait(false),
+                       ArchiJsonContext.Default.ArchiModelSpec)
+                   ?? throw new ArgumentException($"{specFile.Name} is empty.");
+        }
+        catch (JsonException ex)
+        {
+            throw new ArgumentException($"{specFile.Name} is not valid model JSON: {ex.Message}", ex);
+        }
+
+        var result = LayoutCapture.Capture(spec, await ReadExchangeXmlAsync(input, cancellationToken).ConfigureAwait(false));
+        if (result.Views.Count == 0)
+        {
+            throw new ArgumentException($"No view of {Path.GetFileName(input)} shows elements of {specFile.Name}; nothing captured."
+                                        + (result.Skipped.Count > 0 ? " Skipped: " + string.Join("; ", result.Skipped) : ""));
+        }
+
+        ExchangeModelBuilder.Build(result.Spec);   // the captured JSON must still build; throws with the reasons otherwise
+        var target = string.IsNullOrWhiteSpace(path) ? specFile : Core.Security.LocalSavePath.Validate(path, specFile.Name, [".json"], "path");
+        Core.Security.LocalSavePath.EnsureMayReplace(target.FullName, target.FullName == specFile.FullName, IsModelJson);
+        await File.WriteAllTextAsync(target.FullName, JsonSerializer.Serialize(result.Spec, IndentedJson.ArchiModelSpec) + "\n",
+            new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+
+        var text = new StringBuilder(target.FullName).Append(" (layout of ").Append(string.Join(", ", result.Views)).Append(')');
+        foreach (var s in result.Skipped)
+        {
+            text.AppendLine().Append("skipped: ").Append(s);
+        }
+
+        return text.ToString();
+    }
+
+    private static bool IsModelJson(string head) => head.TrimStart().StartsWith('{') && head.Contains("\"elements\"", StringComparison.Ordinal);
+
+    // Readable when someone opens the JSON: indented, umlauts as they are.
+    private static readonly ArchiJsonContext IndentedJson = new(new JsonSerializerOptions(ArchiJsonContext.Default.Options)
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    });
 
     /// <summary>The model in Open Exchange format: an exchange .xml is read as is, an .archimate model is exported by Archi.</summary>
     private async Task<string> ReadExchangeXmlAsync(string input, CancellationToken cancellationToken)

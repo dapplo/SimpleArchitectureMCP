@@ -76,11 +76,11 @@ public sealed class ArchiServiceTests : IDisposable
     }
 
     [Fact]
-    public void Registers_two_prefixed_tools_with_small_schemas()
+    public void Registers_prefixed_tools_with_small_schemas()
     {
         var (sp, _) = Build([]);
         var tools = sp.GetServices<McpServerTool>().Select(t => t.ProtocolTool).ToList();
-        Assert.Equal(["archi_create_model", "archi_render", "archi_to_drawio"], tools.Select(t => t.Name).Order().ToArray());
+        Assert.Equal(["archi_capture_layout", "archi_create_model", "archi_render", "archi_to_drawio"], tools.Select(t => t.Name).Order().ToArray());
         var total = tools.Sum(t => JsonSerializer.Serialize(t.InputSchema).Length + t.Name.Length + (t.Description?.Length ?? 0));
         Assert.True(total < 5000, $"Archi tool schemas are {total} chars");
         var model = tools.Single(t => t.Name == "archi_create_model").InputSchema.GetProperty("properties").GetProperty("model");
