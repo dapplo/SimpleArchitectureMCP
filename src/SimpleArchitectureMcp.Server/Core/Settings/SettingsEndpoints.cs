@@ -10,7 +10,8 @@ public sealed record ConversionView(string Key, string Label, string Input, stri
 public sealed record ModuleView(string Name, string Title, bool Active, string Status, IReadOnlyList<SettingView> Settings,
     IReadOnlyList<ConversionView> Conversions);
 
-public sealed record ModulesView(string McpUrl, string SettingsFile, IReadOnlyList<ModuleView> Modules);
+/// <param name="CanStop">The page may stop this server: false for a stdio instance, which belongs to the MCP client that started it.</param>
+public sealed record ModulesView(string McpUrl, string SettingsFile, IReadOnlyList<ModuleView> Modules, bool CanStop);
 
 public sealed record ResultView(bool Ok, string Message);
 
@@ -20,7 +21,8 @@ public sealed record ResultView(bool Ok, string Message);
 /// </summary>
 public static class SettingsEndpoints
 {
-    public static WebApplication MapSettings(this WebApplication app, SettingsStore store, string mcpUrl)
+    /// <param name="canStop">Offer "Stop server" (POST /api/server/stop); false for a stdio instance.</param>
+    public static WebApplication MapSettings(this WebApplication app, SettingsStore store, string mcpUrl, bool canStop = true)
     {
         var registry = app.Services.GetRequiredService<ModuleRegistry>();
         var config = app.Configuration;
@@ -54,8 +56,28 @@ public static class SettingsEndpoints
 
         app.MapSkills();   // "Agent Skills" tab: downloadable skills for agents without MCP
 
+        // "Stop server": run the program to configure (or to install skills), then stop it from the page. The Skill CLI
+        // reads the same settings file and needs no running server. A stdio instance is never stopped from here.
+        app.MapGroup("/api/server").AddEndpointFilter(async (ctx, next) =>
+                IsSameOriginLoopback(ctx.HttpContext.Request) ? await next(ctx) : Results.StatusCode(StatusCodes.Status403Forbidden))
+            .MapPost("/stop", (HttpResponse response, IHostApplicationLifetime lifetime) =>
+            {
+                if (!canStop)
+                {
+                    return Results.Conflict(new ResultView(false, "This instance was started by an MCP client (stdio); it stops when the client does."));
+                }
+
+                // After the response is sent, so the page can show that the server stopped.
+                response.OnCompleted(() =>
+                {
+                    lifetime.StopApplication();
+                    return Task.CompletedTask;
+                });
+                return Results.Ok(new ResultView(true, "Server stopped. You can close this tab."));
+            });
+
         api.MapGet("/", (IServiceProvider sp) =>
-            new ModulesView(mcpUrl, store.FilePath, registry.Modules.Select(m => View(m, config, sp)).ToList()));
+            new ModulesView(mcpUrl, store.FilePath, registry.Modules.Select(m => View(m, config, sp)).ToList(), canStop));
 
         api.MapPut("/{name}", (string name, Dictionary<string, string?> values, IServiceProvider sp) =>
         {

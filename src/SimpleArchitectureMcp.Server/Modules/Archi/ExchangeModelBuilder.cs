@@ -282,7 +282,9 @@ public static class ExchangeModelBuilder
         var rows = nodes.Where(n => n.Spec.X is null || n.Spec.Y is null).GroupBy(n => layers[n.Spec.Ref]).OrderBy(g => g.Key)
             .SelectMany(band => band.Chunk(PerRow)).ToList();
         var widest = rows.Count == 0 ? 0 : rows.Max(RowWidth);
-        var y = Margin;
+        // Below any positioned nodes (a captured layout), so elements added to the JSON later don't overlap them.
+        var placed = nodes.Where(n => n.Spec.X is not null && n.Spec.Y is not null).ToList();
+        var y = placed.Count == 0 ? Margin : placed.Max(n => n.Spec.Y!.Value + n.H) + Gap;
         foreach (var row in rows)
         {
             var x = Margin + (widest - RowWidth(row)) / 2;
@@ -312,8 +314,9 @@ public static class ExchangeModelBuilder
             Size(c);
         }
 
-        // Children without coordinates go in a grid below the parent's label.
-        var y = LabelSpace;
+        // Children without coordinates go in a grid below the parent's label and below positioned children.
+        var placed = n.Children.Where(c => c.Spec.X is not null && c.Spec.Y is not null).ToList();
+        var y = placed.Count == 0 ? LabelSpace : Math.Max(LabelSpace, placed.Max(c => c.Spec.Y!.Value + c.H) + Padding);
         foreach (var row in n.Children.Where(c => c.Spec.X is null || c.Spec.Y is null).Chunk(ChildrenPerRow))
         {
             var x = Padding;

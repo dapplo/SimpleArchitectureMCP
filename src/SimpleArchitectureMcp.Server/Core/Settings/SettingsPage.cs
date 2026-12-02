@@ -31,7 +31,7 @@ code,pre{font:12.5px ui-monospace,Menlo,Consolas,monospace}pre{background:var(--
 .pick{display:flex;gap:8px}.pick select{flex:1;min-width:0}.scope{display:flex;gap:4px 14px;flex-wrap:wrap}
 .scope label{display:flex;align-items:center;gap:5px;font-weight:400;font-size:13px;margin:0}.scope input{width:auto;margin:0}
 ul.where{margin:4px 0 0;padding-left:18px;font-size:13px}ul.where code{word-break:break-all}.badge{color:var(--muted);font-size:12px}
-p.foot{color:var(--muted);font-size:12px;margin:8px 0 0}
+.foot{color:var(--muted);font-size:12px;margin:8px 0 0;justify-content:space-between;flex-wrap:nowrap}.foot button{font-size:12px;padding:4px 10px;flex:0 0 auto}
 </style>
 </head>
 <body>
@@ -40,7 +40,7 @@ p.foot{color:var(--muted);font-size:12px;margin:8px 0 0}
 <p class="sub">Local MCP server. Tools of unconfigured modules are hidden, so they cost no tokens.</p>
 <div class="tabs" role="tablist" id="tabs" aria-label="Providers"></div>
 <div id="modules"></div>
-<p class="foot" id="file"></p>
+<div class="foot row" id="foot"><span id="file"></span></div>
 </main>
 <script>
 const $=(t,a={},...c)=>{const e=document.createElement(t);for(const[k,v]of Object.entries(a))k in e?e[k]=v:e.setAttribute(k,v);e.append(...c);return e};
@@ -139,21 +139,29 @@ function clientsPanel(info){
 }
 function skillsPanel(){
   const pick=$('select',{'aria-label':'Coding agent'}),all=$('input',{type:'checkbox'}),msg=$('span',{className:'msg'}),out=$('div');
+  const where=$('select',{'aria-label':'Install for'});where.append($('option',{value:'user'},'For me (all projects)'),$('option',{value:'repo'},'In a repository'));
+  const repo=$('input',{type:'text','aria-label':'Repository folder',placeholder:'Repository folder, e.g. C:\\src\\my-repo',autocomplete:'off',hidden:true});
+  try{repo.value=sessionStorage.getItem('skillRepo')||''}catch{}
   const install=$('button',{type:'button'},'Install'),dl=$('button',{type:'button',className:'ghost'},'Download .zip');
   const sec=$('section',{id:'panel-skills',role:'tabpanel','aria-labelledby':'tab-skills'},
     $('p',{className:'status'},'For coding agents without MCP: each skill runs this program\'s command line (simple-architecture-mcp skill …), and changes nothing without your confirmation.'),
-    $('div',{className:'pick'},pick),out,
+    $('div',{className:'pick'},pick,where),repo,out,
     $('div',{className:'scope',style:'margin-top:8px'},$('label',{},all,'Also skills of modules that aren\'t configured')),
     $('div',{className:'row',style:'margin-top:8px'},install,dl,msg));
   let data;
   const show=()=>{const c=data.clients.find(x=>x.key===pick.value)||data.clients[0],msg2=$('span',{className:'msg'});
     const list=$('ul',{className:'where'});
     for(const s of data.skills)list.append($('li',{},$('code',{},s.name),s.active?'':$('span',{className:'badge'},' (module not configured)')));
-    const cc=$('button',{type:'button',className:'ghost'},'Copy');cc.onclick=()=>copy(c.command,msg2);
-    out.replaceChildren($('label',{},'Installs into ',$('code',{},c.folder)),list,$('p',{className:'help'},c.activation),
-      $('label',{},'Or run'),$('div',{className:'pick'},$('pre',{style:'flex:1;margin:0'},c.command),cc),msg2)};
+    const inRepo=where.value==='repo',dir=repo.value.trim()||'.';repo.hidden=!inRepo;
+    const command=inRepo?c.command+' --scope project --project-dir '+(/\s/.test(dir)?'"'+dir+'"':dir):c.command;
+    const cc=$('button',{type:'button',className:'ghost'},'Copy');cc.onclick=()=>copy(command,msg2);
+    out.replaceChildren($('label',{},'Installs into ',$('code',{},inRepo?(repo.value.trim()||'<repository>')+'/'+c.projectFolder:c.folder)),list,
+      $('p',{className:'help'},(inRepo?'Commit the folder to share the skills. They call simple-architecture-mcp by name, so it must be on PATH for everyone who uses them. ':'')+c.activation),
+      $('label',{},'Or run'),$('div',{className:'pick'},$('pre',{style:'flex:1;margin:0'},command),cc),msg2)};
+  where.onchange=()=>{dl.hidden=where.value==='repo';show()};repo.oninput=()=>{try{sessionStorage.setItem('skillRepo',repo.value)}catch{}show()};
   install.onclick=async()=>{install.disabled=true;msg.className='msg';msg.textContent='Installing…';
-    try{const r=await call('POST','/api/skills/install',{client:pick.value,all:all.checked});msg.className='msg '+(r.ok&&r.data.ok?'ok':'bad');msg.textContent=r.data.message}
+    if(where.value==='repo'&&!repo.value.trim()){msg.className='msg bad';msg.textContent='Enter the repository folder.';install.disabled=false;return}
+    try{const r=await call('POST','/api/skills/install',{client:pick.value,all:all.checked,projectDir:where.value==='repo'?repo.value.trim():null});msg.className='msg '+(r.ok&&r.data.ok?'ok':'bad');msg.textContent=r.data.message}
     finally{install.disabled=false}};
   dl.onclick=async()=>{const r=await download('/api/skills/download?all='+all.checked);msg.className='msg '+(r.ok?'ok':'bad');msg.textContent=r.ok?r.message+': unzip it into the folder above.':r.message};
   (async()=>{const r=await call('GET','/api/skills/');if(!r.ok){out.replaceChildren($('p',{className:'msg bad'},r.data.message||'Failed'));return}
@@ -187,6 +195,12 @@ function tab(m){
   bar.append(tab({name:'skills',label:'Skills'}));box.append(skillsPanel());
   select(tabs[first]?first:r.data.modules.length?r.data.modules[0].name:'clients');
   document.getElementById('file').textContent='Settings are stored in '+r.data.settingsFile;
+  if(r.data.canStop){const stop=$('button',{type:'button',className:'ghost',title:'Skills and the command line keep working; MCP clients using this server lose it'},'Stop server');
+    stop.onclick=async()=>{if(!confirm('Stop simple-architecture-mcp? MCP clients connected to this server lose it until you start it again.'))return;
+      stop.disabled=true;const s=await call('POST','/api/server/stop');
+      if(!s.ok){stop.disabled=false;document.getElementById('file').textContent=s.data.message;return}
+      document.querySelector('main').replaceChildren($('h1',{},'simple-architecture-mcp'),$('p',{className:'sub'},s.data.message+' Your settings are saved; skills and the command line use them without the server.'))};
+    document.getElementById('foot').append(stop)}
 })();
 </script>
 </body>

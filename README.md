@@ -47,6 +47,8 @@ See [docs/token-savings.md](docs/token-savings.md) for what this brings, why it 
 4. Open the **MCP clients** tab on the settings page and download the config for your client; it shows where the file goes. Or point your MCP client at `http://localhost:5180/mcp` yourself, or let the client start `simple-architecture-mcp --stdio`. [docs/clients.md](docs/clients.md) has the setup for VS Code / GitHub Copilot, Claude Code, Claude Desktop, Cursor, Windsurf, JetBrains and Codex. If the client was already connected, reload its MCP server so it fetches the new tool list.
 5. Ask away: [docs/examples.md](docs/examples.md) has example prompts and workflows across Confluence, Jira and GitHub.
 
+When you only use the Skills (no MCP client), start the program to configure it and click **Stop server** at the bottom of the settings page when you're done: the command line reads the same settings file and needs no running server. The button isn't shown when an MCP client started the server with `--stdio`.
+
 Settings are stored per user in `%APPDATA%\simple-architecture-mcp\settings.json` (Windows) or `~/.config/simple-architecture-mcp/settings.json` (Linux/macOS), readable only by you on Linux/macOS. Environment variables and `appsettings.json` work too; environment variables win over the settings page.
 
 ### Convert & download
@@ -256,6 +258,7 @@ Renders ArchiMate views to PNG with your local [Archi](https://www.archimatetool
 | `archi_render` | `file` (`.archimate` or exchange `.xml`), `views?` (names or ids, default all), `out_dir?`, `inline` (false) | `view \| png path \| WxH` per view, plus the images when `inline` |
 | `archi_create_model` | `model` (JSON below), `path?` (`.xml`), `render` (true), `inline` (false), `overwrite` (false: an existing file that is not an exchange model is kept) | `<xml path> (n elements, n relationships, views: …)` then the `archi_render` lines |
 | `archi_to_drawio` | `file` (exchange `.xml` or `.archimate`), `views?`, `path?` (`.drawio`), `overwrite` (false: an existing non-draw.io file is kept) | `<drawio path> (pages: …)` |
+| `archi_capture_layout` | `file` (the `.archimate` or exchange `.xml` someone rearranged in Archi), `spec` (the model JSON file), `path?` (default: `spec` itself) | `<json path> (layout of view (n nodes), …)`, then a `skipped:` line for anything the JSON can't hold |
 
 ```json
 {
@@ -282,6 +285,7 @@ Renders ArchiMate views to PNG with your local [Archi](https://www.archimatetool
 
 * `type` is any ArchiMate 3.1 element type (`BusinessActor`, `ApplicationComponent`, `Node`, `Goal`, `WorkPackage`, `Grouping`, `Location`, `AndJunction`/`OrJunction`, …; case and spaces don't matter) and relationship type (`Composition`, `Aggregation`, `Assignment`, `Realization`, `Serving`, `Access`, `Influence`, `Triggering`, `Flow`, `Specialization`, `Association`).
 * Without `views` there is one view with every element. A view lists `elements` (auto layout) and/or `nodes` (nesting; optional `x`/`y`/`w`/`h`, relative to the parent). Auto layout puts each ArchiMate layer in its own row band, top to bottom: motivation, strategy, business, application, technology, physical, implementation, other. Parents grow to fit nested children.
+* **Reproducible layout.** Auto layout is a starting point. When someone arranges a view by hand in Archi, `archi_capture_layout` copies the positions, sizes and nesting of every view back into the JSON as `nodes` with `x`/`y`/`w`/`h`, so `archi_create_model` regenerates the same diagram instead of discarding the work. Elements are matched by the ids `archi_create_model` gave them (`id-<key>`), else by type and name; views by name. Elements added to the JSON afterwards are auto-placed below the positioned ones. Notes, visual groups, bendpoints and elements that exist only in Archi are not carried over (the result lists them).
 * Every relationship whose ends are both on a view is drawn (`"connections": false` turns that off), except structural ones between a parent and its nested child, which the nesting already shows.
 * Errors are collected into one message (unknown types, duplicate ids, dangling references), so a model can fix them in one go. The output validates against the Open Group `archimate3_Diagram.xsd`.
 * PNGs are named after their views and overwrite older ones. Tools only write `.png`/`.xml` files and refuse hidden or `AppData` folders (except the configured output folder).
