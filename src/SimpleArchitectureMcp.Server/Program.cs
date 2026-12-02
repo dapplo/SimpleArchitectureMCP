@@ -11,6 +11,7 @@ using SimpleArchitectureMcp.Server.Core.Cli;
 // builds the same module services, runs one command and exits; no web host, no port, no MCP transport.
 if (args is [var first, ..] && string.Equals(first, SkillCli.Verb, StringComparison.OrdinalIgnoreCase))
 {
+    SkillCli.Host = SkillHost.All;
     return await SkillCli.RunAsync(args[1..]);
 }
 

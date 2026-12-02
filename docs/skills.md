@@ -15,7 +15,32 @@ The agent runs the **compiled executable directly**; no script is needed. Each s
 
 > **Not a way around a policy.** If your organization turned off MCP *because* it doesn't want AI agents to reach these systems, this doesn't change that; ask first. An administrator can switch the interface off or to read-only with `SimpleArchitectureMcp:SkillCli` (see [Policy](#policy)).
 
-## Install
+## One program per system (recommended)
+
+Each system also has its own small program: `simple-architecture-jira`, `simple-architecture-confluence`, `simple-architecture-github`, `simple-architecture-archi` and `simple-architecture-migration` (8 to 11 MB each, no web server, no MCP, no port). Every user installs only the skill they need, for the system they use, with the token they created:
+
+1. Download the program for your system and OS from the [releases](../../../releases) (`simple-architecture-jira-win-x64.zip`, `…-linux-x64.tar.gz`, …).
+2. Install the skill: `simple-architecture-jira install --client copilot` (your user folder), or `--client copilot --scope project --project-dir <repo>` (e.g. `<repo>/.github/skills`), or `--dir <skills folder>`. This creates one self-contained folder:
+
+   ```
+   simple-architecture-jira/
+     SKILL.md                         runs bin/simple-architecture-jira by its full path
+     bin/simple-architecture-jira     a copy of the program
+     config.json                      URL and other settings, written by `config`; no secrets
+     .gitignore                       `*`: the folder never ends up in the repository
+   ```
+
+   The downloaded file isn't needed afterwards. Installing again (a newer download) updates the program and `SKILL.md` and keeps `config.json`.
+3. Configure it yourself, **in a terminal**: `<skill folder>/bin/simple-architecture-jira config`. It asks for the URL, e-mail and token (the token isn't echoed), saves the settings in `config.json` and tests the connection. `config --show` shows what is set (tokens only as *set*), `config --clear` removes the settings and the token.
+4. Start a new agent session so it picks up the skill.
+
+**Where the token goes.** Never into the skill folder or the repository. `config` stores it in the operating system's credential store: Windows Credential Manager, the macOS Keychain, or the Secret Service (GNOME Keyring, KWallet) on Linux. Where none is available (a server without a desktop session), it falls back to `~/.config/simple-architecture-mcp/credentials.json`, readable only by you (`SIMPLE_ARCHITECTURE_CREDENTIALS=file` forces that). The token is filed under the base URL it was entered for: if `config.json` is changed to point to another host, the program finds no token for it and sends nothing.
+
+**The agent can't configure it.** `config` refuses to run without a terminal (an agent's piped input), and every *not configured* error tells the agent that the user runs `config` themselves and that it must never ask for tokens. The program reads only its own `config.json`, the credential store and environment variables (`Jira__ApiToken`, … for CI), never an `appsettings.json` from the agent's working directory.
+
+The rest of this page describes the other way: skills that call the full `simple-architecture-mcp` program, configured on its settings page. Both behave the same towards the agent (same operations, output and exit codes).
+
+## Install (with the full program)
 
 1. Start simple-architecture-mcp and configure the modules you need on its settings page (`http://localhost:5180/`), as for MCP. The skills don't need the server afterwards: when you're done (and have installed the skills, step 2), click **Stop server** at the bottom of the page.
 2. Install the skills for your agent, in one of these ways:

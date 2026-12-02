@@ -92,14 +92,5 @@ public sealed class ArchiTools(ArchiService archi)
         return new CallToolResult { Content = content };
     }
 
-    /// <summary>One <c>view | png path | WxH</c> line per rendered view (shared with the Skill CLI).</summary>
-    internal static string AppendViews(StringBuilder text, IReadOnlyList<ArchiService.RenderedView> rendered)
-    {
-        foreach (var v in rendered)
-        {
-            text.Append(v.Name).Append(" | ").Append(v.Path).Append(" | ").Append(v.Width).Append('x').Append(v.Height).AppendLine();
-        }
-
-        return text.ToString().TrimEnd();
-    }
+    internal static string AppendViews(StringBuilder text, IReadOnlyList<ArchiService.RenderedView> rendered) => ArchiService.AppendViews(text, rendered);
 }

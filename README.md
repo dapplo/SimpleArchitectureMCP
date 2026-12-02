@@ -69,7 +69,10 @@ Uploads (up to 25 MB) go to a temporary folder that is deleted after the convers
 ```
 SimpleArchitectureMcp.slnx
 src/
-  SimpleArchitectureMcp.Server/            Native AOT MCP server (assembly: simple-architecture-mcp)
+  SimpleArchitectureMcp.Core/              The modules and services, without ASP.NET or the MCP SDK; shared by the server and the per-system programs
+                                 (Core/Cli: SkillCli, SingleSkill; Core/Security: CredentialStore; AgentSkills/; Modules/<system>/ options, adapters, services, CLI commands)
+  SimpleArchitectureMcp.Cli/               One small program per system: dotnet publish -r <rid> -p:SkillModule=jira|confluence|github|archi|migration
+  SimpleArchitectureMcp.Server/            Native AOT MCP server (assembly: simple-architecture-mcp): MCP tools (Modules/<system>/*Tools.cs), settings page, Polly
     Program.cs                   Composition root: JSON contexts, MCP server, modules
     Core/
       Http/                      Named HttpClient per module: auth handler, payload metrics, rate-limit waits, resilience
@@ -320,7 +323,7 @@ A skill follows the endpoint's scope: `/mcp/jira` or `/mcp/readonly` doesn't lis
 
 Client support: VS Code 1.147+ with `chat.agentHost.mcpSkills.enabled`; skills then show up as slash commands. Clients without the extension ignore it.
 
-These skills need MCP. For agents that can't use MCP there are separate, downloadable **Agent Skills** that call the `simple-architecture-mcp skill …` command line instead; see [docs/skills.md](docs/skills.md).
+These skills need MCP. For agents that can't use MCP there are separate **Agent Skills** that run a command line instead: one small program per system (`simple-architecture-jira install`, then `… config` in a terminal; the token goes to the OS credential store), or `simple-architecture-mcp skill …`; see [docs/skills.md](docs/skills.md).
 
 To add a skill, create `src/SimpleArchitectureMcp.Server/Skills/<name>/SKILL.md` with `name`, `description` and `metadata.requires` (space-separated tool names) in its front matter. Files next to it are served too. Keep it short: it is read into the context when used.
 
@@ -364,6 +367,12 @@ dotnet publish src/SimpleArchitectureMcp.Server -c Release -r win-x64   -o artif
 dotnet publish src/SimpleArchitectureMcp.Server -c Release -r osx-arm64 -o artifacts/publish/osx-arm64
 ```
 
+The per-system skill programs (see [docs/skills.md](docs/skills.md)) build from one project, once per system:
+
+```bash
+dotnet publish src/SimpleArchitectureMcp.Cli -c Release -r linux-x64 -p:SkillModule=jira -o artifacts/skills/linux-x64/jira
+```
+
 Native AOT cannot cross-compile between operating systems, so publish each RID on its own OS. Trim/AOT warnings (`IL2026`, `IL3050`, …) are configured as errors, so any reflection regression fails the build.
 
 **Without the native toolchain** (for example Windows without the C++ workload, where the AOT publish stops because `vswhere` finds no `VC.Tools`), add `-p:PublishAot=false`. You still get a single-file, self-contained executable in the same folder, only trimmed and running on the regular JIT runtime instead of being compiled to native code. It is a little smaller (~25 MB) but starts slower than the AOT build. Unlike AOT, this build can also be made for another OS (e.g. `win-x64` from Linux):
@@ -372,7 +381,7 @@ Native AOT cannot cross-compile between operating systems, so publish each RID o
 dotnet publish src/SimpleArchitectureMcp.Server -c Release -r win-x64 -o artifacts/publish/win-x64 -p:PublishAot=false
 ```
 
-CI (`.github/workflows/build.yml`) builds, tests, publishes and smoke-tests the AOT binary (HTTP, stdio and the `skill` command line) on `linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64` and `osx-x64`. Each run uploads `simple-architecture-mcp-<rid>.tar.gz` / `.zip` as an artifact, plus `simple-architecture-mcp-skills.zip` (all Agent Skills). Every push to `main` also publishes them as an automatic GitHub **pre-release** (`v0.1.<run>-preview`). Pushing a `v*` tag publishes a regular release.
+CI (`.github/workflows/build.yml`) builds, tests, publishes and smoke-tests the AOT binary (HTTP, stdio and the `skill` command line) on `linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64` and `osx-x64`. It also publishes, installs and smoke-tests the five skill programs. Each run uploads `simple-architecture-mcp-<rid>.tar.gz` / `.zip` and `simple-architecture-<system>-<rid>.tar.gz` / `.zip` as artifacts, plus `simple-architecture-mcp-skills.zip` (all Agent Skills). Every push to `main` also publishes them as an automatic GitHub **pre-release** (`v0.1.<run>-preview`). Pushing a `v*` tag publishes a regular release.
 
 Run the binary directly:
 

@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- One system's Skill CLI: a small Native AOT executable with only that module, no web server, MCP SDK or port.
+       Build one per system: dotnet publish -r <rid> -p:SkillModule=jira|confluence|github|archi|migration -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>simple-architecture-$(SkillModule)</AssemblyName>
+    <RootNamespace>SimpleArchitectureMcp.Cli</RootNamespace>
+    <DefineConstants>$(DefineConstants);SKILL_$(SkillModule.ToUpperInvariant())</DefineConstants>
+
+    <PublishAot>true</PublishAot>
+    <SelfContained>true</SelfContained>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <StackTraceSupport>false</StackTraceSupport>
+    <EventSourceSupport>false</EventSourceSupport>
+    <WarningsAsErrors>$(WarningsAsErrors);IL2026;IL2046;IL2057;IL2067;IL2070;IL2072;IL2075;IL2087;IL2091;IL3050;IL3051</WarningsAsErrors>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(PublishAot)' != 'true'">
+    <PublishTrimmed>true</PublishTrimmed>
+    <PublishSingleFile>true</PublishSingleFile>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'osx-x64'">
+    <UseLdClassicXCodeLinker>false</UseLdClassicXCodeLinker>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SimpleArchitectureMcp.Core\SimpleArchitectureMcp.Core.csproj" />
+  </ItemGroup>
+
+</Project>

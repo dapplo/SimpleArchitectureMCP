@@ -288,7 +288,7 @@ public sealed partial class SkillCliTests : IDisposable
     [Fact]
     public void Every_command_names_an_existing_mcp_tool_and_unique_options()
     {
-        var tools = typeof(SkillCli).Assembly.GetTypes()
+        var tools = typeof(SimpleArchitectureMcp.Server.Modules.Jira.JiraTools).Assembly.GetTypes()
             .SelectMany(t => t.GetMethods())
             .Select(m => m.GetCustomAttribute<McpServerToolAttribute>()?.Name)
             .Where(n => n is not null)

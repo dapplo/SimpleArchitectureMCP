@@ -69,6 +69,34 @@ jobs:
           set +e; out=$(SimpleArchitectureMcp__OpenBrowser=false "$bin" skill jira search --query x); code=$?; set -e
           echo "$out"; [ "$code" = 3 ] && echo "$out" | grep -q '"code":"not_configured"'
 
+      # One small skill program per system (no web server, MCP SDK or port): what each user installs into a skill folder.
+      - name: Publish skill programs
+        shell: bash
+        run: |
+          for m in jira confluence github archi migration; do
+            dotnet publish src/SimpleArchitectureMcp.Cli -c Release -r ${{ matrix.rid }} -p:SkillModule=$m -o artifacts/skills/${{ matrix.rid }}/$m
+          done
+
+      - name: Smoke test skill programs
+        shell: bash
+        run: |
+          ext=""; [ "${{ runner.os }}" = "Windows" ] && ext=".exe"
+          for m in jira confluence github archi migration; do
+            bin=artifacts/skills/${{ matrix.rid }}/$m/simple-architecture-$m$ext
+            ls -l "$bin"
+            "$bin" --help | grep 'Exit codes' >/dev/null
+            dir="$RUNNER_TEMP/skills-$m"
+            "$bin" install --dir "$dir"
+            installed="$dir/simple-architecture-$m/bin/simple-architecture-$m$ext"
+            grep -q "simple-architecture-$m" "$dir/simple-architecture-$m/SKILL.md"
+            grep -qx '\*' "$dir/simple-architecture-$m/.gitignore"
+            "$installed" status | grep '"ok":true' >/dev/null
+            # Reads the operating system's credential store (or its file fallback): must not fail without a token.
+            "$installed" config --show
+          done
+          set +e; out=$("$RUNNER_TEMP/skills-jira/simple-architecture-jira/bin/simple-architecture-jira$ext" search --query x); code=$?; set -e
+          echo "$out"; [ "$code" = 3 ] && echo "$out" | grep -q '"code":"not_configured"'
+
       - name: Package
         shell: bash
         run: |
@@ -80,6 +108,15 @@ jobs:
           else
             tar -czf "$GITHUB_WORKSPACE/dist/simple-architecture-mcp-${{ matrix.rid }}.tar.gz" simple-architecture-mcp appsettings.json
           fi
+          # The skill programs: one download per system, installed by each user with '<program> install'.
+          for m in jira confluence github archi migration; do
+            (cd "$GITHUB_WORKSPACE/artifacts/skills/${{ matrix.rid }}/$m"
+             if [ "${{ runner.os }}" = "Windows" ]; then
+               7z a "$GITHUB_WORKSPACE/dist/simple-architecture-$m-${{ matrix.rid }}.zip" simple-architecture-$m.exe
+             else
+               tar -czf "$GITHUB_WORKSPACE/dist/simple-architecture-$m-${{ matrix.rid }}.tar.gz" simple-architecture-$m
+             fi)
+          done
           # The downloadable Agent Skills (all domains, no machine-specific path), once per release.
           if [ "${{ matrix.rid }}" = "linux-x64" ]; then
             ./simple-architecture-mcp skill package --all --out "$GITHUB_WORKSPACE/dist/simple-architecture-mcp-skills.zip"
