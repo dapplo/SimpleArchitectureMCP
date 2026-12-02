@@ -3,13 +3,15 @@ using SimpleArchitectureMcp.Server.Core.Skills;
 
 namespace SimpleArchitectureMcp.Server.Core.Settings;
 
-public sealed record SkillClientView(string Key, string Title, string Folder, string Activation, string Command);
+/// <param name="ProjectFolder">Relative to a repository root, e.g. .github/skills.</param>
+public sealed record SkillClientView(string Key, string Title, string Folder, string ProjectFolder, string Activation, string Command);
 
 public sealed record AgentSkillView(string Name, string Description, string Module, bool Active);
 
 public sealed record SkillsView(IReadOnlyList<SkillClientView> Clients, IReadOnlyList<AgentSkillView> Skills);
 
-public sealed record SkillInstallRequest(string? Client, bool All);
+/// <param name="ProjectDir">Install into this repository (committed skills that call the program on PATH) instead of the user folder.</param>
+public sealed record SkillInstallRequest(string? Client, bool All, string? ProjectDir = null);
 
 /// <summary>
 /// The settings page's "Agent Skills" tab: the downloadable skills (for agents without MCP), where each client reads
@@ -29,7 +31,7 @@ internal static class SkillEndpoints
             var exe = AgentSkillPackages.ThisExecutable() ?? Telemetry.DevToolsTelemetry.ServiceName;
             var quoted = exe.Contains(' ', StringComparison.Ordinal) ? $"\"{exe}\"" : exe;
             return Results.Ok(new SkillsView(
-                [.. AgentSkillClients.All.Select(c => new SkillClientView(c.Key, c.Title, AgentSkillClients.Folder(c, null), c.Activation,
+                [.. AgentSkillClients.All.Select(c => new SkillClientView(c.Key, c.Title, AgentSkillClients.Folder(c, null), c.ProjectFolder, c.Activation,
                     $"{quoted} skill install --client {c.Key}"))],
                 [.. AgentSkillPackages.LoadEmbedded().Select(s => new AgentSkillView(s.Name, s.Description, s.Module, active.Contains(s.Module)))]));
         });
@@ -46,10 +48,24 @@ internal static class SkillEndpoints
                 return Results.BadRequest(new ResultView(false, "Configure a module first, or include the skills of unconfigured modules."));
             }
 
+            string? project = null;
+            if (!string.IsNullOrWhiteSpace(request.ProjectDir))
+            {
+                project = Path.GetFullPath(request.ProjectDir.Trim().Trim('"'));
+                if (!Directory.Exists(project))
+                {
+                    return Results.BadRequest(new ResultView(false, $"Folder not found: {project}"));
+                }
+            }
+
             try
             {
-                var lines = AgentSkillPackages.Install(skills, AgentSkillClients.Folder(client, null), AgentSkillPackages.ThisExecutable(), force: false);
-                return Results.Ok(new ResultView(true, $"{string.Join("; ", lines.Select(l => l.Split(" | ")[0]))} in {AgentSkillClients.Folder(client, null)}. Start a new {client.Title} session to load them."));
+                // Skills in a repository are committed and used on other machines, so they call the program by name on PATH.
+                var folder = AgentSkillClients.Folder(client, project);
+                var lines = AgentSkillPackages.Install(skills, folder, project is null ? AgentSkillPackages.ThisExecutable() : null, force: false);
+                return Results.Ok(new ResultView(true, $"{string.Join("; ", lines.Select(l => l.Split(" | ")[0]))} in {folder}."
+                    + (project is null ? "" : " They call simple-architecture-mcp on PATH; commit the folder to share them.")
+                    + $" Start a new {client.Title} session to load them."));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

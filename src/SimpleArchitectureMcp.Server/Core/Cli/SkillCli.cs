@@ -301,6 +301,7 @@ public static class SkillCli
             [new("client", CliKind.Text, "Which agent", Required: true, Choices: [.. AgentSkillClients.All.Select(c => c.Key)]),
              new("scope", CliKind.Text, "user (all projects) or project", Default: "user", Choices: ["user", "project"]),
              new("project-dir", CliKind.Text, "Project root for --scope project", Default: "."),
+             new("with-executable-path", CliKind.Bool, "--scope project: write this executable's path instead of calling it on PATH (for this machine only)"),
              new("dir", CliKind.Text, "Install into this skills folder instead"),
              new("all", CliKind.Bool, "Also skills of modules that aren't configured"),
              new("force", CliKind.Bool, "Replace a folder of the same name that isn't ours"),
@@ -349,10 +350,12 @@ public static class SkillCli
     private static Task<string> InstallAsync(IServiceProvider sp, CliInvocation a, CancellationToken ct)
     {
         var client = AgentSkillClients.Find(a.RequiredText("client"))!;
+        var project = a.Text("dir") is not { Length: > 0 } && a.RequiredText("scope") == "project";
         var folder = a.Text("dir") is { Length: > 0 } dir
             ? Path.GetFullPath(dir)
-            : AgentSkillClients.Folder(client, a.RequiredText("scope") == "project" ? a.RequiredText("project-dir") : null);
-        var executable = AgentSkillPackages.ThisExecutable();
+            : AgentSkillClients.Folder(client, project ? a.RequiredText("project-dir") : null);
+        // Skills in a repository are committed and used on other machines, so they call the program by name on PATH.
+        var executable = project && !a.Bool("with-executable-path") ? null : AgentSkillPackages.ThisExecutable();
         var lines = AgentSkillPackages.Install(Selected(sp, a.Bool("all")), folder, executable, a.Bool("force"), a.Bool("wrappers"));
         var text = new StringBuilder();
         foreach (var line in lines)
@@ -361,7 +364,9 @@ public static class SkillCli
         }
 
         text.Append(executable is null
-            ? "Note: running from a development build, so the skills call simple-architecture-mcp on PATH."
+            ? project
+                ? "The skills call simple-architecture-mcp on PATH, so they work for everyone who clones the repository and has it on PATH."
+                : "Note: running from a development build, so the skills call simple-architecture-mcp on PATH."
             : $"The skills run {executable} directly; no script is needed.");
         text.AppendLine().Append("Start a new ").Append(client.Title).Append(" session to load them. ").Append(client.Activation);
         return Task.FromResult(text.ToString());

@@ -21,6 +21,7 @@ The agent runs the **compiled executable directly**; no script is needed. Each s
 2. Install the skills for your agent, in one of these ways:
    * **Settings page → Skills tab:** pick your agent and click **Install**, or **Download .zip** and unzip it into the folder shown.
    * **Command line:** `simple-architecture-mcp skill install --client claude-code` (add `--scope project` to install into the current repository instead of your user folder).
+   * **Into a repository** (settings page: **In a repository**; command line: `--scope project --project-dir <repo>`): the skills go into the agent's project folder, e.g. `<repo>/.github/skills` for Copilot, and call `simple-architecture-mcp` by name instead of this machine's path, so you can commit them. Everyone who uses them needs simple-architecture-mcp on `PATH`. `--with-executable-path` writes the full path instead, for a repository only you use.
    * **Release download:** `simple-architecture-mcp-skills.zip` from the [releases](../../../releases). Unzip it into your agent's skills folder and put `simple-architecture-mcp` on your `PATH`: these skills call it by name, because the release can't know where you put it.
 3. Start a new agent session so it picks up the skills.
 
