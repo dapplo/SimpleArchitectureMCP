@@ -265,9 +265,38 @@ public sealed partial class ConfluenceService
         }
 
         var m = PageIdInUrl().Match(trimmed);
-        return m.Success ? m.Groups[1].Value
-            : throw new ArgumentException($"Invalid page id '{id}'. Expected a numeric id or a page URL with an id (…/pages/123… or …?pageId=123).");
+        if (m.Success)
+        {
+            return m.Groups[1].Value;
+        }
+
+        var tiny = TinyLink().Match(trimmed);
+        return tiny.Success && TinyLinkPageId(tiny.Groups[1].Value) is { } fromTiny ? fromTiny
+            : throw new ArgumentException($"Invalid page id '{id}'. Expected a numeric id or a page URL (…/pages/123…, …?pageId=123 or a …/x/AbC short link).");
     }
+
+    /// <summary>
+    /// The page id in a Confluence short link (<c>/wiki/x/D4AB</c>, <c>/x/D4AB</c>): the id's little-endian bytes, trailing
+    /// zero bytes dropped, Base64 with <c>/</c>→<c>-</c>, <c>+</c>→<c>_</c> and no padding. Decoded offline, no request.
+    /// </summary>
+    internal static string? TinyLinkPageId(string tinyId)
+    {
+        var base64 = tinyId.Replace('-', '/').Replace('_', '+');
+        base64 += new string('A', (4 - base64.Length % 4) % 4);   // 'A' = zero bits, whether '=' or trailing 'A's were dropped
+        Span<byte> bytes = stackalloc byte[12];
+        if (!Convert.TryFromBase64String(base64, bytes, out var length) || (length > 8 && bytes[8..length].IndexOfAnyExcept((byte)0) >= 0))
+        {
+            return null;   // not Base64, or more than 64 bits
+        }
+
+        Span<byte> id = stackalloc byte[8];
+        bytes[..Math.Min(length, 8)].CopyTo(id);
+        var value = System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(id);
+        return value > 0 ? value.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
+    }
+
+    [GeneratedRegex(@"/x/([A-Za-z0-9_-]{1,12})(?:[/?#]|$)")]
+    private static partial Regex TinyLink();
 
     [GeneratedRegex(@"^\d{1,20}$")]
     private static partial Regex PageId();
