@@ -284,11 +284,13 @@ public static class AgentSkillPackages
 
     /// <summary>
     /// The path of this executable for <see cref="ExecutableFile"/>, or null when running as <c>dotnet …dll</c>
-    /// (development), which a wrapper could not start on its own.
+    /// (development), which a wrapper could not start on its own. A Homebrew install gives its version-independent path.
     /// </summary>
     public static string? ThisExecutable()
     {
         var path = Environment.ProcessPath;
-        return path is null || string.Equals(Path.GetFileNameWithoutExtension(path), "dotnet", StringComparison.OrdinalIgnoreCase) ? null : path;
+        return path is null || string.Equals(Path.GetFileNameWithoutExtension(path), "dotnet", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : StableExecutablePath.For(path);
     }
 }

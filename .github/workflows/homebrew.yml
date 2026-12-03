@@ -1,0 +1,85 @@
+name: homebrew
+
+# Updates the formulae in the dapplo/homebrew-tap repository (`brew tap dapplo/tap`) for a release:
+# simple-architecture-mcp (the server) and the five skill programs (simple-architecture-jira, …).
+# build.yml calls it after every release. A release created with GITHUB_TOKEN doesn't trigger `release: published`
+# workflows, so this isn't started by that event. Run it by hand to (re)publish the formulae of a release.
+# Pull requests that change the formulae check them against the latest release, without publishing.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.1.75-preview
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (empty = the latest release, pre-releases included)
+        required: false
+        type: string
+  pull_request:
+    paths:
+      - .github/homebrew/**
+      - .github/workflows/homebrew.yml
+
+permissions:
+  contents: read
+
+jobs:
+  formulae:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Release tag
+        id: tag
+        run: |
+          tag="${{ inputs.tag }}"
+          if [ -z "$tag" ]; then
+            tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=1" --jq '.[0].tag_name')
+          fi
+          echo "Release: $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Download the macOS and Linux archives
+        run: gh release download "${{ steps.tag.outputs.tag }}" -R "$GITHUB_REPOSITORY" --dir assets --pattern '*-osx-*.tar.gz' --pattern '*-linux-*.tar.gz'
+
+      - name: Write formulae
+        run: .github/homebrew/formulae.sh "${{ steps.tag.outputs.tag }}" assets out
+
+      # Installs every formula from a local tap and runs its test, on this runner's Homebrew (Linux x64).
+      - name: Install and test
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1
+          brew tap-new --no-git local/check
+          tap=$(brew --repository local/check)
+          cp out/Formula/*.rb "$tap/Formula/"
+          brew style local/check
+          for f in out/Formula/*.rb; do
+            name=$(basename "$f" .rb)
+            brew install --formula "local/check/$name"
+            brew test "local/check/$name"
+          done
+          brew untap --force local/check
+
+      - name: Push to dapplo/homebrew-tap
+        if: github.event_name != 'pull_request'
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN is not set, skipping the Homebrew tap update."
+            exit 0
+          fi
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/dapplo/homebrew-tap.git" homebrew-tap
+          mkdir -p homebrew-tap/Formula
+          cp out/Formula/*.rb homebrew-tap/Formula/
+          cd homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Formula
+          git diff --cached --quiet || (git commit -m "simple-architecture-mcp ${{ steps.tag.outputs.tag }}" && git push)
