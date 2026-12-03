@@ -289,8 +289,8 @@ public class ExportTreeTests
         var dir = NewTarget();
         var api = new TreeAdapter();
 
-        var result = await new ConfluenceService(api).ExportSpaceAsync("https://wiki.example.com/display/DOC", dir, 1000, attachments: false,
-            intoExisting: false, overwrite: false, progress: null, Ct);
+        var result = await new ConfluenceService(api).ExportAsync(pageId: null, "https://wiki.example.com/display/DOC", dir, depth: 1, maxPages: null,
+            attachments: false, intoExisting: false, overwrite: false, progress: null, Ct);
 
         Assert.StartsWith("Exported 6 pages of space DOC (Documentation) to ", result, StringComparison.Ordinal);
         Assert.Contains("Root.md", Listing(dir));
@@ -331,6 +331,16 @@ public class ExportTreeTests
         await new ConfluenceService(api).ExportTreeAsync(link, dir, depth: 0, maxPages: 1, attachments: false, intoExisting: false, Ct);
 
         Assert.Equal(["1"], api.BodyFetches);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("1", "DOC")]
+    public async Task Export_needs_either_a_page_or_a_space(string? pageId, string? space)
+    {
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => new ConfluenceService(new TreeAdapter())
+            .ExportAsync(pageId, space, NewTarget(), 1, null, false, false, false, null, Ct));
+        Assert.Contains("either page_id", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]

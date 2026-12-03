@@ -47,6 +47,26 @@ public sealed partial class ConfluenceService
     }
 
     /// <summary>
+    /// <see cref="ExportTreeAsync(string, string?, int, int, bool, bool, bool, IProgress{WorkProgress}?, CancellationToken)"/> for
+    /// <paramref name="pageId"/>, or <see cref="ExportSpaceAsync"/> when <paramref name="space"/> is given (then
+    /// <paramref name="depth"/> is ignored). <paramref name="maxPages"/> null: the default of the chosen export.
+    /// </summary>
+    public Task<string> ExportAsync(string? pageId, string? space, string? targetDir, int depth, int? maxPages, bool attachments, bool intoExisting,
+        bool overwrite, IProgress<WorkProgress>? progress, CancellationToken ct)
+    {
+        var hasPage = !string.IsNullOrWhiteSpace(pageId);
+        var hasSpace = !string.IsNullOrWhiteSpace(space);
+        if (hasPage == hasSpace)
+        {
+            throw new ArgumentException("Give either page_id (a page and its children) or space (the whole space).");
+        }
+
+        return hasSpace
+            ? ExportSpaceAsync(space!, targetDir, maxPages ?? DefaultSpacePages, attachments, intoExisting, overwrite, progress, ct)
+            : ExportTreeAsync(pageId!, targetDir, depth, maxPages ?? DefaultTreePages, attachments, intoExisting, overwrite, progress, ct);
+    }
+
+    /// <summary>
     /// Exports every page of a space into <paramref name="targetDir"/>: each top-level page (the home page first) with all
     /// its descendants, in the layout of <see cref="ExportTreeAsync(string, string?, int, int, bool, bool, bool, IProgress{WorkProgress}?, CancellationToken)"/>.
     /// A space with one top-level page puts it straight into the target; otherwise each gets its own folder. Returns one line.

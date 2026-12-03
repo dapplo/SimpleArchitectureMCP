@@ -28,7 +28,7 @@ Read (no confirmation):
 - `export-tree --page-id 123 --target-dir ./docs/handbook [--depth 1] [--max-pages 50] [--no-attachments]`: saves the
   page and children (depth 0-5) into a new or empty folder: `<title>.md` + `attachments/` per page, a subfolder
   per child. `--into-existing` keeps files in a non-empty folder; `--overwrite` replaces them (only on request).
-- `export-space --space KEY --target-dir ./docs/space`: all pages of a space (key or link), same layout, `--max-pages` 1000.
+  `--space KEY` (key or link) instead of `--page-id` exports every page of the space (`--max-pages` 1000).
 
 Write (changes Confluence):
 - `create-page --space-key KEY --title "..." --body-file page.md [--parent-id 123]`

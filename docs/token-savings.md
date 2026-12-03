@@ -38,9 +38,9 @@ Some benefits have nothing to do with tokens: it runs locally with your own perm
 
 | Setup | Tools | Size | ≈ Tokens |
 | --- | --- | --- | --- |
-| simple-architecture-mcp Confluence module | 10 | 4.8 KB | ~1,230 |
+| simple-architecture-mcp Confluence module | 9 | 4.3 KB | ~1,110 |
 
-Measured the same way as for GitHub (compact name, description and input schema). The ten tools are search, get, export (a page to a local file), export tree (a page and its children to a local folder), export space (all pages of a space), children, create, update, append and add draw.io diagram (listed only when the draw.io app is installed). There are no space-admin, permission, attachment-admin or user tools to pay for.
+Measured the same way as for GitHub (compact name, description and input schema). The nine tools are search, get, export (a page to a local file), export tree (a page and its children, or a whole space, to a local folder), children, create, update, append and add draw.io diagram (listed only when the draw.io app is installed). There are no space-admin, permission, attachment-admin or user tools to pay for.
 
 ### Variable cost: what each call returns
 
