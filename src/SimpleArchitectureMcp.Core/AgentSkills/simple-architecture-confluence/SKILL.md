@@ -25,7 +25,8 @@ Read (no confirmation):
 
 - `export-tree --page-id 123 --target-dir ./docs/handbook [--depth 1] [--max-pages 50] [--no-attachments]`: saves the
   page and its child pages (depth 0 = the page alone, max 5) into a new or empty folder: `<title>.md` and
-  `attachments/` per page, a subfolder per child. Never replaces files; `--into-existing` allows a non-empty folder.
+  `attachments/` per page, a subfolder per child. `--into-existing` allows a non-empty folder (keeps its files);
+  `--overwrite` replaces files there, so use it only when the user asks to refresh an export.
 
 Write (changes Confluence):
 - `create-page --space-key KEY --title "..." --body-file page.md [--parent-id 123]`

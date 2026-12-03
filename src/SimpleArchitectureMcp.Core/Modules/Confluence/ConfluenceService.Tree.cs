@@ -16,8 +16,9 @@ namespace SimpleArchitectureMcp.Server.Modules.Confluence;
 ///     Grandchild/
 ///       Grandchild.md
 /// </code>
-/// Only files that don't exist yet are created: every planned page folder and file is checked before anything is
-/// written, and each file is opened with <see cref="FileMode.CreateNew"/>.
+/// Without <c>overwrite</c>, only files that don't exist yet are created: every planned page folder and file is checked
+/// before anything is written, and each file is opened with <see cref="FileMode.CreateNew"/>. With it, existing files
+/// of the export are replaced. Either way no file is written outside the target folder, also through links.
 /// </summary>
 public sealed partial class ConfluenceService
 {
@@ -35,7 +36,11 @@ public sealed partial class ConfluenceService
     /// alone) as Markdown files with their attachments into <paramref name="targetDir"/>. Returns one line.
     /// </summary>
     /// <param name="intoExisting">Allow a target folder that already has files; they are never replaced.</param>
-    public async Task<string> ExportTreeAsync(string pageId, string? targetDir, int depth, int maxPages, bool attachments, bool intoExisting, CancellationToken ct)
+    /// <param name="overwrite">Allow a non-empty target and replace files the export writes again (e.g. a refresh).</param>
+    public async Task<string> ExportTreeAsync(string pageId, string? targetDir, int depth, int maxPages, bool attachments, bool intoExisting, CancellationToken ct) =>
+        await ExportTreeAsync(pageId, targetDir, depth, maxPages, attachments, intoExisting, overwrite: false, ct).ConfigureAwait(false);
+
+    public async Task<string> ExportTreeAsync(string pageId, string? targetDir, int depth, int maxPages, bool attachments, bool intoExisting, bool overwrite, CancellationToken ct)
     {
         var id = ValidateId(pageId);
         if (depth is < 0 or > MaxTreeDepth)
@@ -49,10 +54,13 @@ public sealed partial class ConfluenceService
         }
 
         // Before any request: a refused folder costs nothing.
-        var target = LocalTargetFolder.Validate(targetDir, intoExisting);
+        var target = LocalTargetFolder.Validate(targetDir, intoExisting || overwrite);
 
         var (nodes, truncated) = await PlanTreeAsync(id, depth, maxPages, ct).ConfigureAwait(false);
-        EnsureNothingExists(target, nodes);
+        if (!overwrite)
+        {
+            EnsureNothingExists(target, nodes);
+        }
 
         int pages = 0, files = 0, missing = 0, failed = 0;
         long budget = MaxTreeBytes;
@@ -71,7 +79,7 @@ public sealed partial class ConfluenceService
 
             var export = await ExportMarkdownAsync(page, attachments, ct, budget).ConfigureAwait(false);
             var folder = Path.Combine(target.Path, node.Folder);
-            await using (var stream = LocalTargetFolder.CreateNew(target, Path.Combine(folder, node.FileName)))
+            await using (var stream = LocalTargetFolder.Create(target, Path.Combine(folder, node.FileName), overwrite))
             await using (var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
             {
                 await writer.WriteAsync(export.Markdown.AsMemory(), ct).ConfigureAwait(false);
@@ -79,7 +87,7 @@ public sealed partial class ConfluenceService
 
             foreach (var (path, content) in export.Files)
             {
-                await using var stream = LocalTargetFolder.CreateNew(target, Path.Combine(folder, path.Replace('/', Path.DirectorySeparatorChar)));
+                await using var stream = LocalTargetFolder.Create(target, Path.Combine(folder, path.Replace('/', Path.DirectorySeparatorChar)), overwrite);
                 await stream.WriteAsync(content, ct).ConfigureAwait(false);
                 budget -= content.Length;
             }
@@ -194,7 +202,7 @@ public sealed partial class ConfluenceService
 
         if (taken.Count > 0)
         {
-            throw new ArgumentException($"{taken[0]}{(taken.Count > 1 ? $" and {taken.Count - 1} more" : "")} already exist{(taken.Count > 1 ? "" : "s")} in {target.Path}; nothing was written. Use a new folder.");
+            throw new ArgumentException($"{taken[0]}{(taken.Count > 1 ? $" and {taken.Count - 1} more" : "")} already exist{(taken.Count > 1 ? "" : "s")} in {target.Path}; nothing was written. Use a new folder, or overwrite=true to replace them.");
         }
     }
 }

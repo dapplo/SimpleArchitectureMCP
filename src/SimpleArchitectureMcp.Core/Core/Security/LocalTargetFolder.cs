@@ -27,7 +27,7 @@ public static class LocalTargetFolder
     /// Validates <paramref name="path"/> as a target folder. Without <paramref name="allowExisting"/>, a folder that
     /// exists must be empty. The folder is not created here.
     /// </summary>
-    public static Target Validate(string? path, bool allowExisting, string parameter = "target_dir", string allowParameter = "into_existing")
+    public static Target Validate(string? path, bool allowExisting, string parameter = "target_dir", string allowParameter = "into_existing or overwrite")
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -61,7 +61,7 @@ public static class LocalTargetFolder
         var existed = Directory.Exists(full);
         if (existed && !allowExisting && Directory.EnumerateFileSystemEntries(full).Any())
         {
-            throw new ArgumentException($"{full} is not empty. Pass an empty or new folder, or {allowParameter}=true to add to it (existing files are never replaced).");
+            throw new ArgumentException($"{full} is not empty. Pass an empty or new folder, or pass {allowParameter}.");
         }
 
         return new Target(full, real, existed);
@@ -104,7 +104,14 @@ public static class LocalTargetFolder
     /// is ever replaced, also when another process created it a moment ago. The real path, links followed, must stay
     /// inside the target's real path: a folder in an existing target can't be a link that leads elsewhere.
     /// </summary>
-    public static FileStream CreateNew(Target target, string file)
+    public static FileStream CreateNew(Target target, string file) => Create(target, file, overwrite: false);
+
+    /// <summary>
+    /// As <see cref="CreateNew"/>; with <paramref name="overwrite"/> an existing file at that path is replaced. Only a
+    /// file is replaced, never a folder, and only once its real path is known to lie inside the target: a link is
+    /// removed (not followed) and a new file is created in its place.
+    /// </summary>
+    public static FileStream Create(Target target, string file, bool overwrite)
     {
         var full = System.IO.Path.GetFullPath(file);
         var folder = System.IO.Path.GetDirectoryName(full)!;
@@ -117,6 +124,11 @@ public static class LocalTargetFolder
         if (!IsInside(PathGuard.Resolve(full), target.RealPath))
         {
             throw new ArgumentException($"Refusing to write {full}: it lies outside {target.Path} (a link).");
+        }
+
+        if (overwrite && File.Exists(full) && !Directory.Exists(full))
+        {
+            File.Delete(full); // a link goes, not what it points at; CreateNew below still refuses a file planted meanwhile
         }
 
         try

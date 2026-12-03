@@ -139,7 +139,7 @@ public class ExportTreeTests
         var svc = new ConfluenceService(new TreeAdapter());
 
         var ex = await Assert.ThrowsAsync<ArgumentException>(() => svc.ExportTreeAsync("1", dir, 1, 50, true, intoExisting: false, Ct));
-        Assert.Contains("into_existing=true", ex.Message);
+        Assert.Contains("into_existing or overwrite", ex.Message);
 
         await svc.ExportTreeAsync("1", dir, 1, 50, true, intoExisting: true, Ct);
         Assert.Equal("mine", File.ReadAllText(notes));
@@ -150,6 +150,64 @@ public class ExportTreeTests
         ex = await Assert.ThrowsAsync<ArgumentException>(() => svc.ExportTreeAsync("1", dir, 1, 50, true, intoExisting: true, Ct));
         Assert.Contains("nothing was written", ex.Message);
         Assert.Equal("edited", File.ReadAllText(Path.Combine(dir, "Root.md")));
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
+    public async Task Overwrite_replaces_the_exports_own_files_and_keeps_the_rest()
+    {
+        var dir = Directory.CreateDirectory(NewTarget()).FullName;
+        var notes = Path.Combine(dir, "notes.md");
+        File.WriteAllText(notes, "mine");
+        var svc = new ConfluenceService(new TreeAdapter());
+        await svc.ExportTreeAsync("1", dir, 1, 50, true, false, overwrite: true, Ct);
+        File.WriteAllText(Path.Combine(dir, "Root.md"), "edited");
+
+        await svc.ExportTreeAsync("1", dir, 1, 50, true, false, overwrite: true, Ct);
+
+        Assert.StartsWith("---\nid: 1", File.ReadAllText(Path.Combine(dir, "Root.md")));
+        Assert.Equal("mine", File.ReadAllText(notes));
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
+    public async Task Overwrite_never_writes_through_a_link_to_outside_the_target()
+    {
+        var dir = Directory.CreateDirectory(NewTarget()).FullName;
+        var outside = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "tree-tests", "outside-" + Guid.NewGuid().ToString("N"))).FullName;
+        var victim = Path.Combine(outside, "victim.md");
+        File.WriteAllText(victim, "keep");
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(dir, "Root.md"), victim);
+            Directory.CreateSymbolicLink(Path.Combine(dir, "Child_ A_B"), outside);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows without the symlink privilege
+        }
+
+        var svc = new ConfluenceService(new TreeAdapter());
+        await Assert.ThrowsAsync<ArgumentException>(() => svc.ExportTreeAsync("1", dir, 0, 50, true, false, overwrite: true, Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => svc.ExportTreeAsync("1", dir, 1, 50, false, false, overwrite: true, Ct));
+        Assert.Equal("keep", File.ReadAllText(victim));
+        Assert.Equal(["victim.md"], Directory.GetFiles(outside).Select(Path.GetFileName).ToArray());
+
+        var target = LocalTargetFolder.Validate(dir, allowExisting: true);
+        Assert.Throws<ArgumentException>(() => LocalTargetFolder.Create(target, Path.Combine(dir, "..", "escape.md"), overwrite: true));
+        Directory.Delete(dir, recursive: true);
+        Directory.Delete(outside, recursive: true);
+    }
+
+    [Fact]
+    public void Overwrite_does_not_replace_a_folder()
+    {
+        var dir = Directory.CreateDirectory(NewTarget()).FullName;
+        Directory.CreateDirectory(Path.Combine(dir, "Root.md", "inner"));
+        var target = LocalTargetFolder.Validate(dir, allowExisting: true);
+
+        Assert.Throws<ArgumentException>(() => LocalTargetFolder.Create(target, Path.Combine(dir, "Root.md"), overwrite: true));
+        Assert.True(Directory.Exists(Path.Combine(dir, "Root.md", "inner")));
         Directory.Delete(dir, recursive: true);
     }
 

@@ -41,7 +41,7 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
         ToolErrors.RunAsync("confluence_export_page", Service, () => confluence.ExportPageAsync(page_id, save_to, format, overwrite, cancellationToken), cancellationToken);
 
     [McpServerTool(Name = "confluence_export_tree", Destructive = false)]
-    [Description("Save a page and its child pages into a local folder: <title>.md plus attachments/ per page, one subfolder per child. Never replaces files. Returns one line.")]
+    [Description("Save a page and its child pages into a local folder: <title>.md plus attachments/ per page, one subfolder per child. Returns one line.")]
     public Task<string> ExportTree(
         string page_id,
         [Description("Folder, new or empty")] string target_dir,
@@ -49,8 +49,9 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
         [Description("Max 500")] int max_pages = ConfluenceService.DefaultTreePages,
         bool attachments = true,
         [Description("Allow a non-empty target_dir (existing files are kept)")] bool into_existing = false,
+        [Description("Replace existing files (only inside target_dir)")] bool overwrite = false,
         CancellationToken cancellationToken = default) =>
-        ToolErrors.RunAsync("confluence_export_tree", Service, () => confluence.ExportTreeAsync(page_id, target_dir, depth, max_pages, attachments, into_existing, cancellationToken), cancellationToken);
+        ToolErrors.RunAsync("confluence_export_tree", Service, () => confluence.ExportTreeAsync(page_id, target_dir, depth, max_pages, attachments, into_existing, overwrite, cancellationToken), cancellationToken);
 
     [McpServerTool(Name = "confluence_get_page_children", ReadOnly = true, Idempotent = true)]
     [Description("List child pages as id | title.")]
