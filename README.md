@@ -62,6 +62,21 @@ brew services start simple-architecture-mcp    # or keep it running in the backg
 
 The skill programs come the same way: `brew install simple-architecture-jira` (or `-confluence`, `-github`, `-archi`, `-migration`), then `simple-architecture-jira config` in a terminal; it works from the `PATH` as is, or install it as a skill for your agent, see [docs/skills.md](docs/skills.md#one-program-per-system-recommended). An installed skill keeps its own copy of the program, so run `install` again after `brew upgrade`. The server's MCP client configs and `skill install` point at Homebrew's version-independent path (`$(brew --prefix)/opt/…`), so they keep working after an upgrade.
 
+### "Unidentified developer" warnings (browser downloads)
+
+The binaries aren't signed with an Apple Developer ID or a Windows code-signing certificate. Browsers mark downloaded files as coming from the internet, and the operating system then asks before running them:
+
+* **Homebrew:** nothing to do. `brew install` downloads without that mark, so macOS doesn't block the programs.
+* **macOS, downloaded with a browser:** the extracted program inherits the mark (the `com.apple.quarantine` attribute), and macOS refuses to open it ("Apple could not verify … is free of malware"). Remove the mark once, in Terminal, in the folder you extracted it to:
+
+  ```bash
+  xattr -d com.apple.quarantine simple-architecture-mcp     # or simple-architecture-jira, …
+  ```
+
+  Or try to open it once, then click **Open Anyway** in **System Settings → Privacy & Security**. Do this before `install`: an installed skill is a copy and keeps the mark otherwise (`xattr -dr com.apple.quarantine <skill folder>` fixes it afterwards).
+* **Windows, downloaded with a browser:** the zip carries the Mark of the Web and SmartScreen shows "Windows protected your PC". Unblock the zip before extracting it (right-click → **Properties** → **Unblock**, or `Unblock-File .\simple-architecture-mcp-win-x64.zip` in PowerShell), or click **More info → Run anyway** on the first start.
+* **Downloaded with `curl` or `gh release download`:** no mark, nothing to do.
+
 ### Convert & download
 
 Each configured tab also has a **Convert & download** box for doing things by hand, without an agent (these are not MCP tools, so they cost no tokens):
