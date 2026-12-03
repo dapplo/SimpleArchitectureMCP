@@ -125,10 +125,11 @@ $(platforms $name)
 
   def caveats
     <<~EOS
-      Install the skill for your coding agent (claude-code, codex, copilot, cursor, gemini), then configure it in a terminal:
+      Configure it in a terminal (settings in ~/.config/simple-architecture-mcp/$system.json, the token in the keychain):
+        $name config
+      Then run it directly, or install it as a skill for your coding agent (claude-code, codex, copilot, cursor, gemini):
         $name install --client claude-code
-        <skills folder>/$name/bin/$name config
-      The skill runs its own copy of the program: after 'brew upgrade $name', run the install command again.
+      An installed skill runs its own copy of the program: after 'brew upgrade $name', run the install command again.
     EOS
   end
 

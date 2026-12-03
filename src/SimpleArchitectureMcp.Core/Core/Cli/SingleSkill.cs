@@ -4,18 +4,21 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration.Memory;
 using SimpleArchitectureMcp.Server.Core.Modules;
 using SimpleArchitectureMcp.Server.Core.Security;
+using SimpleArchitectureMcp.Server.Core.Settings;
 using SimpleArchitectureMcp.Server.Core.Skills;
 
 namespace SimpleArchitectureMcp.Server.Core.Cli;
 
 /// <summary>
-/// A single-system Skill CLI (<c>simple-architecture-jira</c>, ...) that lives inside its own skill folder:
+/// A single-system Skill CLI (<c>simple-architecture-jira</c>, ...), installed inside its own skill folder:
 /// <code>
 /// simple-architecture-jira/      the skill folder, ignored by git (.gitignore: *)
 ///   SKILL.md                     runs bin/simple-architecture-jira by its full path
 ///   bin/simple-architecture-jira the program (this one)
-///   config.json                  URLs and other settings, no secrets
+///   config.json                  URLs and other settings, no secrets (optional, see <see cref="ConfigFile"/>)
 /// </code>
+/// or run as it is (a Homebrew install, an extracted download), with its settings in the user's config folder
+/// (<c>~/.config/simple-architecture-mcp/jira.json</c>, <c>%APPDATA%\simple-architecture-mcp\jira.json</c>).
 /// Tokens go to the operating system's credential store (<see cref="CredentialStore"/>), filed under the base URL
 /// they belong to, so a changed URL in config.json finds no token and nothing is sent to another host. Only the user
 /// sets them, with <c>config</c> in a terminal; the agent never sees them.
@@ -29,6 +32,11 @@ public static class SingleSkill
 
     /// <summary>Tests: act as if the program were in this skill folder (in the current async flow).</summary>
     internal static void UseFolder(string? folder) => FolderOverride.Value = folder;
+
+    private static readonly AsyncLocal<string?> UserFolderOverride = new();
+
+    /// <summary>Tests: the user's config folder (in the current async flow).</summary>
+    internal static void UseUserFolder(string? folder) => UserFolderOverride.Value = folder;
 
     private static readonly AsyncLocal<string?> ProgramOverride = new();
 
@@ -68,7 +76,37 @@ public static class SingleSkill
             : dir.FullName;
     }
 
-    public static string ConfigFile() => Path.Combine(SkillFolder(), ConfigFileName);
+    /// <summary>The installed skill folder (SKILL.md next to or above this program), or null when it runs on its own.</summary>
+    public static string? InstalledSkillFolder()
+    {
+        var folder = SkillFolder();
+        return FolderOverride.Value is not null || File.Exists(Path.Combine(folder, "SKILL.md")) ? folder : null;
+    }
+
+    /// <summary>
+    /// The settings file of this program in the user's config folder, next to the server's settings.json
+    /// (<c>~/.config/simple-architecture-mcp/jira.json</c>): used when the program isn't installed in a skill folder.
+    /// </summary>
+    public static string UserConfigFile()
+    {
+        var folder = UserFolderOverride.Value ?? Path.GetDirectoryName(SettingsStore.DefaultPath())!;
+        return Path.Combine(folder, (SkillCli.Host?.Domain ?? "skill") + ".json");
+    }
+
+    /// <summary>
+    /// The settings file: an installed skill's own config.json when it has one, else the user's file for this program
+    /// (shared by the program on PATH and every installed copy). An installed skill without either writes its own.
+    /// </summary>
+    public static string ConfigFile()
+    {
+        if (InstalledSkillFolder() is not { } folder)
+        {
+            return UserConfigFile();
+        }
+
+        var own = Path.Combine(folder, ConfigFileName);
+        return File.Exists(own) || !File.Exists(UserConfigFile()) ? own : UserConfigFile();
+    }
 
     /// <summary>Credential store entry of a secret setting: one per module setting and base URL.</summary>
     internal static (string Service, string Account) CredentialKey(ModuleDescriptor module, ModuleSetting setting, IConfiguration config)
@@ -89,7 +127,7 @@ public static class SingleSkill
     }
 
     /// <summary>
-    /// config.json in the skill folder, then the tokens from the credential store, then environment variables (CI). An
+    /// The settings file (<see cref="ConfigFile"/>), then the tokens from the credential store, then environment variables (CI). An
     /// appsettings.json in the agent's working directory is never read.
     /// </summary>
     internal static ConfigurationManager BuildConfiguration(Action<IServiceCollection, IConfiguration> addModules, Action<ConfigurationManager>? configure)
@@ -419,8 +457,8 @@ public static class SingleSkill
 
         var command = AgentSkillPackages.Command(program);
         var text = new StringBuilder($"{(existed ? "updated" : "installed")} {skill.Name} | {folder}").AppendLine();
-        text.Append(File.Exists(Path.Combine(folder, ConfigFileName))
-            ? $"Settings kept ({ConfigFileName}). "
+        text.Append(File.Exists(Path.Combine(folder, ConfigFileName)) ? $"Settings kept ({ConfigFileName}). "
+            : File.Exists(UserConfigFile()) ? $"Uses your settings in {UserConfigFile()}. "
             : $"Next, in a terminal: {command} config   (URL and token; the token goes to {CredentialStore.Current.Name}). ");
         text.Append("The folder ignores itself in git (.gitignore).");
         if (client is not null)
