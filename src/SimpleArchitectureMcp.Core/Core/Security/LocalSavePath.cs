@@ -83,6 +83,24 @@ public static class LocalSavePath
             name = name[..120].TrimEnd();
         }
 
-        return (name.Length == 0 ? "page" : name) + extension;
+        // Windows drops trailing dots and spaces, and device names (CON, NUL, COM1, ...) are not files there.
+        name = name.TrimEnd('.', ' ');
+        if (name.Length == 0)
+        {
+            name = "page";
+        }
+
+        var stem = name.Split('.')[0].TrimEnd();
+        if (ReservedNames.Contains(stem))
+        {
+            name = "_" + name;
+        }
+
+        return name + extension;
     }
+
+    private static readonly HashSet<string> ReservedNames = new(
+        ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", .. Enumerable.Range(0, 10).SelectMany(i => new[] { $"COM{i}", $"LPT{i}" }),
+         "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³"],
+        StringComparer.OrdinalIgnoreCase);
 }

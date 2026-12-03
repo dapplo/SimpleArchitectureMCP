@@ -90,7 +90,7 @@ One skill per domain, so an agent loads only what the task needs, and each wrapp
 
 | Skill | Commands |
 | --- | --- |
-| `simple-architecture-confluence` | `search`, `get-page`, `get-children`, `export-page`; writes: `create-page`, `update-page`, `append-page`, `add-drawio` |
+| `simple-architecture-confluence` | `search`, `get-page`, `get-children`, `export-page`, `export-tree`; writes: `create-page`, `update-page`, `append-page`, `add-drawio` |
 | `simple-architecture-jira` | `search`, `get-issue`, `transition-issue` (lists transitions); writes: `create-issue`, `update-issue`, `transition-issue --transition`, `comment`, `attach-file` |
 | `simple-architecture-github` | `search`, `get-issue`, `list-labels`; writes: `create-issue`, `update-issue`, `comment` |
 | `simple-architecture-archi` | `create-model`, `render-model`, `convert-model --to drawio\|xml\|archimate` (local files only) |
@@ -131,7 +131,7 @@ simple-architecture-mcp skill package --out skills.zip [--all] [--with-executabl
 
 **Secrets.** Error messages are the same short sentences the MCP tools use. On top of that, every configured token, API key and the Basic credentials made from them are replaced by `[redacted]` in stdout and stderr, so not even a remote error that echoes a header can leak one. Stack traces appear only with `--verbose`.
 
-**Writes and `--confirm`.** These commands write: Confluence `create-page`, `update-page`, `append-page` and `add-drawio`; Jira `create-issue`, `update-issue`, `transition-issue --transition`, `comment` and `attach-file`; GitHub `create-issue`, `update-issue` and `comment`; and `migrate-issues` without `--dry-run`. Without `--confirm`, they exit with 4 and a preview: the command and its arguments, and for `migrate-issues` the dry run. The local commands (`export-page`, Archi) don't need `--confirm`, because they never replace a file that simple-architecture-mcp didn't write unless you pass `--overwrite`. `--confirm` guards against accidents and prompt-injected text. It doesn't stop an agent that is determined to misuse it; your agent's own approval prompt for shell commands is the second guard.
+**Writes and `--confirm`.** These commands write: Confluence `create-page`, `update-page`, `append-page` and `add-drawio`; Jira `create-issue`, `update-issue`, `transition-issue --transition`, `comment` and `attach-file`; GitHub `create-issue`, `update-issue` and `comment`; and `migrate-issues` without `--dry-run`. Without `--confirm`, they exit with 4 and a preview: the command and its arguments, and for `migrate-issues` the dry run. The local commands (`export-page`, `export-tree`, Archi) don't need `--confirm`, because they never replace a file that simple-architecture-mcp didn't write unless you pass `--overwrite` (`export-tree` replaces files only with `--overwrite`, and never outside its target folder). `--confirm` guards against accidents and prompt-injected text. It doesn't stop an agent that is determined to misuse it; your agent's own approval prompt for shell commands is the second guard.
 
 ## Policy
 
@@ -153,6 +153,7 @@ simple-architecture-mcp skill jira search --query "project = OPS AND status = Op
 simple-architecture-mcp skill jira get-issue --issue-key OPS-7 --comments 3
 simple-architecture-mcp skill confluence export-page --page-id 123456 --save-to ./docs/
 simple-architecture-mcp skill confluence export-page --page-id 123456 --save-to ./docs/page.zip       # Markdown + attachments/
+simple-architecture-mcp skill confluence export-tree --page-id 123456 --target-dir ./docs/handbook --depth 2  # page + 2 levels of children, unpacked
 simple-architecture-mcp skill github create-issue --repo o/r --title "Flaky test" --body-file note.md            # exit 4: preview
 simple-architecture-mcp skill github create-issue --repo o/r --title "Flaky test" --body-file note.md --confirm  # creates it
 simple-architecture-mcp skill archi create-model --model-file shop.json

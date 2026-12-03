@@ -6,7 +6,7 @@ using ModelContextProtocol.Server;
 namespace SimpleArchitectureMcp.Server.Modules.Confluence;
 
 /// <summary>
-/// The eight Confluence tools. Descriptions are intentionally terse: every word here is paid for in every prompt.
+/// The nine Confluence tools. Descriptions are intentionally terse: every word here is paid for in every prompt.
 /// </summary>
 [McpServerToolType]
 public sealed class ConfluenceTools(ConfluenceService confluence)
@@ -39,6 +39,19 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
         [Description("Replace an existing file that is not an earlier export")] bool overwrite = false,
         CancellationToken cancellationToken = default) =>
         ToolErrors.RunAsync("confluence_export_page", Service, () => confluence.ExportPageAsync(page_id, save_to, format, overwrite, cancellationToken), cancellationToken);
+
+    [McpServerTool(Name = "confluence_export_tree", Destructive = false)]
+    [Description("Save a page and its child pages into a local folder: <title>.md plus attachments/ per page, one subfolder per child. Returns one line.")]
+    public Task<string> ExportTree(
+        string page_id,
+        [Description("Folder, new or empty")] string target_dir,
+        [Description("Child levels, 0-5; 0 = page alone")] int depth = 1,
+        [Description("Max 500")] int max_pages = ConfluenceService.DefaultTreePages,
+        bool attachments = true,
+        [Description("Allow a non-empty target_dir (existing files are kept)")] bool into_existing = false,
+        [Description("Replace existing files (only inside target_dir)")] bool overwrite = false,
+        CancellationToken cancellationToken = default) =>
+        ToolErrors.RunAsync("confluence_export_tree", Service, () => confluence.ExportTreeAsync(page_id, target_dir, depth, max_pages, attachments, into_existing, overwrite, cancellationToken), cancellationToken);
 
     [McpServerTool(Name = "confluence_get_page_children", ReadOnly = true, Idempotent = true)]
     [Description("List child pages as id | title.")]

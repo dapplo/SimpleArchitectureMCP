@@ -31,8 +31,10 @@ public sealed partial class ConfluenceService
     /// table of contents written out and same-page links as heading links. With <paramref name="attachments"/>, every
     /// attachment of the page is downloaded and the images and attachment links point at <c>attachments/…</c>.
     /// </summary>
-    internal async Task<PageExport> ExportMarkdownAsync(ConfluencePage page, bool attachments, CancellationToken ct)
+    /// <param name="maxBytes">Attachment budget for this page; at most <see cref="MaxExportBytes"/>.</param>
+    internal async Task<PageExport> ExportMarkdownAsync(ConfluencePage page, bool attachments, CancellationToken ct, long maxBytes = MaxExportBytes)
     {
+        maxBytes = Math.Min(maxBytes, MaxExportBytes);
         XElement root;
         try
         {
@@ -57,14 +59,14 @@ public sealed partial class ConfluenceService
         long total = 0;
         foreach (var attachment in await Api.GetAttachmentsAsync(page.Id, ct).ConfigureAwait(false))
         {
-            if (local.ContainsKey(attachment.Title) || total + (attachment.FileSize ?? 0) > MaxExportBytes)
+            if (local.ContainsKey(attachment.Title) || total + (attachment.FileSize ?? 0) > maxBytes)
             {
                 continue;
             }
 
             try
             {
-                var bytes = await Api.DownloadAttachmentAsync(attachment, Math.Min(MaxAttachmentBytes, MaxExportBytes - total), ct).ConfigureAwait(false);
+                var bytes = await Api.DownloadAttachmentAsync(attachment, Math.Min(MaxAttachmentBytes, maxBytes - total), ct).ConfigureAwait(false);
                 total += bytes.Length;
                 var path = AttachmentFolder + "/" + UniqueName(LocalFileName(attachment), used);
                 files.Add((path, bytes));

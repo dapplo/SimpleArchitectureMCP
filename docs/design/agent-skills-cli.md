@@ -65,7 +65,7 @@ Robin added a requirement after the first PR: skills must not depend on PowerShe
 
 | Domain | Read | Write (`--confirm`) |
 | --- | --- | --- |
-| `confluence` | `search`, `get-page`, `get-children`, `export-page` (local file) | `create-page`, `update-page`, `append-page`, `add-drawio` |
+| `confluence` | `search`, `get-page`, `get-children`, `export-page`, `export-tree` (local files) | `create-page`, `update-page`, `append-page`, `add-drawio` |
 | `jira` | `search`, `get-issue`, `transition-issue` without `--transition` | `create-issue`, `update-issue`, `transition-issue --transition`, `comment`, `attach-file` |
 | `github` | `search`, `get-issue`, `list-labels` | `create-issue`, `update-issue`, `comment` |
 | `archi` | (all local) `create-model`, `render-model`, `convert-model --to drawio\|xml\|archimate` | |
