@@ -23,11 +23,8 @@ public sealed class CloudConfluenceAdapter(IHttpClientFactory httpClientFactory,
         return new ConfluencePage(page.Id ?? pageId, page.Title ?? string.Empty, page.Version?.Number ?? 0, page.Body?.Storage?.Value);
     }
 
-    public override async Task<IReadOnlyList<ConfluencePageRef>> GetChildrenAsync(string pageId, int limit, CancellationToken ct)
-    {
-        var list = await GetAsync($"{V2}pages/{pageId}/children?limit={limit}", ConfluenceJsonContext.Default.V2PageList, ct).ConfigureAwait(false);
-        return list.Results.Where(r => r.Id is not null).Select(r => new ConfluencePageRef(r.Id!, r.Title ?? string.Empty)).ToList();
-    }
+    public override Task<IReadOnlyList<ConfluencePageRef>> GetChildrenAsync(string pageId, int limit, CancellationToken ct) =>
+        PagesAsync($"{V2}pages/{pageId}/children", string.Empty, limit, ct);
 
     public override async Task<ConfluencePageRef> CreatePageAsync(string spaceKey, string? parentId, string title, string storageBody, CancellationToken ct)
     {
@@ -63,11 +60,30 @@ public sealed class CloudConfluenceAdapter(IHttpClientFactory httpClientFactory,
         var space = spaces.Results.FirstOrDefault(s => s.Id is not null)
             ?? throw new ConfluenceApiException(HttpStatusCode.NotFound, $"Space '{spaceKey}' not found.");
         _spaceIds[spaceKey] = space.Id!;
-        var roots = await GetAsync($"{V2}spaces/{space.Id}/pages?depth=root&status=current&limit={limit}",
-            ConfluenceJsonContext.Default.V2PageList, ct).ConfigureAwait(false);
-        return new ConfluenceSpaceRoots(space.Key ?? spaceKey, space.Name ?? spaceKey, space.HomepageId,
-            roots.Results.Where(r => r.Id is not null).Select(r => new ConfluencePageRef(r.Id!, r.Title ?? string.Empty)).ToList());
+        var roots = await PagesAsync($"{V2}spaces/{space.Id}/pages", "depth=root&status=current&", limit, ct).ConfigureAwait(false);
+        return new ConfluenceSpaceRoots(space.Key ?? spaceKey, space.Name ?? spaceKey, space.HomepageId, roots);
     }
+
+    /// <summary>Up to <paramref name="limit"/> pages of a v2 list, following its cursor (at most <see cref="V2PageSize"/> per request).</summary>
+    /// <param name="filter">Query parameters before <c>limit</c>, each followed by '&amp;'.</param>
+    private async Task<IReadOnlyList<ConfluencePageRef>> PagesAsync(string path, string filter, int limit, CancellationToken ct)
+    {
+        var pages = new List<ConfluencePageRef>();
+        string? cursor = null;
+        do
+        {
+            var size = Math.Min(limit - pages.Count, V2PageSize);
+            var list = await GetAsync($"{path}?{filter}limit={size}{(cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor))}",
+                ConfluenceJsonContext.Default.V2PageList, ct).ConfigureAwait(false);
+            pages.AddRange(list.Results.Where(r => r.Id is not null).Select(r => new ConfluencePageRef(r.Id!, r.Title ?? string.Empty)));
+            cursor = list.Results.Count > 0 ? QueryValue(list.Links?.Next, "cursor") : null;
+        }
+        while (cursor is not null && pages.Count < limit);
+
+        return pages;
+    }
+
+    private const int V2PageSize = 250;
 
     /// <summary>v2 needs the numeric space id; resolve (and cache) it from the key.</summary>
     private async Task<string> ResolveSpaceIdAsync(string spaceKey, CancellationToken ct)

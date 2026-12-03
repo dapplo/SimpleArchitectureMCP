@@ -10,6 +10,9 @@ public sealed class ConfluenceLinks
     public string? Base { get; set; }
     public string? Webui { get; set; }
     public string? Download { get; set; }
+
+    /// <summary>The next page of a list (v1: <c>…&amp;start=25</c>, v2: <c>…&amp;cursor=…</c>); absent on the last page.</summary>
+    public string? Next { get; set; }
 }
 
 public sealed class StorageValue
@@ -52,6 +55,9 @@ public sealed class V2PageRef
 public sealed class V2PageList
 {
     public List<V2PageRef> Results { get; set; } = [];
+
+    [JsonPropertyName("_links")]
+    public ConfluenceLinks? Links { get; set; }
 }
 
 public sealed class V2Space
@@ -122,6 +128,9 @@ public sealed class V1Body
 public sealed class V1ContentList
 {
     public List<V1Content> Results { get; set; } = [];
+
+    [JsonPropertyName("_links")]
+    public ConfluenceLinks? Links { get; set; }
 }
 
 public sealed class V1SearchResponse

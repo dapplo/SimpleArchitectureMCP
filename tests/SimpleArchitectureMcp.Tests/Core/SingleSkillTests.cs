@@ -32,6 +32,9 @@ public sealed class SingleSkillTests : IDisposable
 
     private string UserFile => Path.Combine(UserDir, "jira.json");
 
+    /// <summary>Whether config runs in a terminal; an agent's piped stdin by default.</summary>
+    private bool _terminal;
+
     private FileCredentialStore Store => new(Path.Combine(_dir, "credentials.json"));
 
     /// <summary>Runs as simple-architecture-jira, installed in <see cref="SkillDir"/>, with a file credential store.</summary>
@@ -43,6 +46,7 @@ public sealed class SingleSkillTests : IDisposable
         SkillCli.UseHost(SingleSkill.Create("jira", (s, c) => JiraModule.AddJiraServices(s, c), SkillCommands.ForJira.Commands));
         SingleSkill.UseFolder(installed ? SkillDir : null);
         SingleSkill.UseUserFolder(UserDir);
+        SingleSkill.UseTerminal(_terminal);
         CredentialStore.Use(Store);
         Directory.CreateDirectory(SkillDir);
         using var stdout = new MemoryStream();
@@ -120,6 +124,7 @@ public sealed class SingleSkillTests : IDisposable
     {
         ConfigureUser(Url);
 
+        _terminal = true;
         var (exit, _) = await RunAsync(null, installed: false, "config", "--clear");
 
         Assert.Equal(0, exit);
@@ -189,11 +194,38 @@ public sealed class SingleSkillTests : IDisposable
     {
         Configure(Url, Token);
 
+        _terminal = true;
         var (exit, _) = await RunAsync(null, "config", "--clear");
 
         Assert.Equal(0, exit);
         Assert.False(File.Exists(Path.Combine(SkillDir, SingleSkill.ConfigFileName)));
         Assert.Null(Store.Read("simple-architecture-mcp/Jira/ApiToken", Url));
+    }
+
+    [Fact]
+    public async Task Config_clear_without_a_terminal_changes_nothing()
+    {
+        Configure(Url, Token);
+
+        var (exit, _) = await RunAsync(null, "config", "--clear");
+
+        Assert.Equal(2, exit);   // usage: the message goes to stderr in plain text
+        Assert.True(File.Exists(Path.Combine(SkillDir, SingleSkill.ConfigFileName)));
+        Assert.Equal(Token, Store.Read("simple-architecture-mcp/Jira/ApiToken", Url));
+    }
+
+    [Fact]
+    public async Task Config_clear_names_the_skills_own_file_and_keeps_the_users_settings()
+    {
+        ConfigureUser("https://other.example.com");
+        Configure(Url, Token);
+
+        _terminal = true;
+        var (exit, stdout) = await RunAsync(null, "config", "--clear");
+
+        Assert.Equal(0, exit);
+        Assert.Contains($"Removed {Path.Combine(SkillDir, SingleSkill.ConfigFileName)} ", stdout, StringComparison.Ordinal);
+        Assert.True(File.Exists(UserFile));
     }
 
     [Fact]

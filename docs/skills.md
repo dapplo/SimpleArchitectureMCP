@@ -20,7 +20,7 @@ The agent runs the **compiled executable directly**; no script is needed. Each s
 Each system also has its own small program: `simple-architecture-jira`, `simple-architecture-confluence`, `simple-architecture-github`, `simple-architecture-archi` and `simple-architecture-migration` (8 to 11 MB each, no web server, no MCP, no port). Every user installs only the skill they need, for the system they use, with the token they created:
 
 1. Get the program for your system and OS: download it from the [releases](../../../releases) (`simple-architecture-jira-win-x64.zip`, `…-linux-x64.tar.gz`, …), or on macOS and Linux `brew install dapplo/tap/simple-architecture-jira`. A browser download on macOS or Windows asks before it runs: see ["Unidentified developer" warnings](../README.md#unidentified-developer-warnings-browser-downloads).
-2. Configure it yourself, **in a terminal**: `simple-architecture-jira config`. It asks for the URL, e-mail and token (the token isn't echoed), saves the settings and tests the connection. `config --show` shows what is set and where (tokens only as *set*), `config --clear` removes the settings and the token.
+2. Configure it yourself, **in a terminal**: `simple-architecture-jira config`. It asks for the URL, e-mail and token (the token isn't echoed), saves the settings and tests the connection. `config --show` shows what is set and where (tokens only as *set*), `config --clear` removes the settings and the token (like `config` itself, only in a terminal).
 3. Use it directly (`simple-architecture-jira search --query "…"`), or install the skill for your agent: `simple-architecture-jira install --client copilot` (your user folder), or `--client copilot --scope project --project-dir <repo>` (e.g. `<repo>/.github/skills`), or `--dir <skills folder>`. This creates one self-contained folder:
 
    ```
@@ -95,7 +95,7 @@ One skill per domain, so an agent loads only what the task needs, and each wrapp
 | `simple-architecture-confluence` | `search`, `get-page`, `get-children`, `export-page`, `export-tree` (also `--space`); writes: `create-page`, `update-page`, `append-page`, `add-drawio` |
 | `simple-architecture-jira` | `search`, `get-issue`, `transition-issue` (lists transitions); writes: `create-issue`, `update-issue`, `transition-issue --transition`, `comment`, `attach-file` |
 | `simple-architecture-github` | `search`, `get-issue`, `list-labels`; writes: `create-issue`, `update-issue`, `comment` |
-| `simple-architecture-archi` | `create-model`, `render-model`, `convert-model --to drawio\|xml\|archimate` (local files only) |
+| `simple-architecture-archi` | `create-model`, `render-model`, `capture-layout`, `convert-model --to drawio\|xml\|archimate` (local files only) |
 | `simple-architecture-migration` | `migrate-issues` (the preview is the dry run) |
 
 Each `SKILL.md` is about 3 KB. Agents load only the name and description (about 60 tokens per skill) until the skill is used.
@@ -110,7 +110,7 @@ simple-architecture-mcp skill install --client <agent> [--scope user|project] [-
 simple-architecture-mcp skill package --out skills.zip [--all] [--with-executable-path] [--wrappers=false]
 ```
 
-**Arguments.** `--name value` or `--name=value`. Repeat list options (`--label a --label b`). Booleans: `--overwrite`, `--overwrite=false`, `--no-render`. Long text (`--body`, `--description`, `--comment`, `--model`) can come inline, from stdin (`--body -`) or from a UTF-8 file (`--body-file page.md`). Files in hidden or AppData folders are refused, as for `jira_attach_file`. Unknown options and stray arguments are errors, so a typo never changes what a write does. Names follow the MCP tool parameters in kebab case, and are stable: new options may be added, existing ones are not renamed.
+**Arguments.** `--name value` or `--name=value`. Repeat list options (`--label a --label b`). Booleans: `--overwrite`, `--overwrite=false`, `--no-render`. Long text (`--body`, `--description`, `--comment`, `--model`) can come inline, from stdin (`--body -`) or from a UTF-8 file (`--body-file page.md`). Files in hidden or AppData folders are refused, as for `jira_attach_file`. Unknown options and stray arguments are errors, so a typo never changes what a write does. Names follow the MCP tool parameters in kebab case (except that list options are singular and repeated, e.g. `--label` for `labels`, and Confluence's `format` is `--body-format`), and are stable: new options may be added, existing ones are not renamed.
 
 **Output.** stdout carries exactly one UTF-8 JSON object (no BOM). Logs go to stderr (warnings only, everything with `--verbose`).
 
@@ -137,7 +137,7 @@ simple-architecture-mcp skill package --out skills.zip [--all] [--with-executabl
 
 ## Policy
 
-`SimpleArchitectureMcp:SkillCli` (environment variable `SimpleArchitectureMcp__SkillCli`, or `appsettings.json` next to the executable):
+`SimpleArchitectureMcp:SkillCli` (environment variable `SimpleArchitectureMcp__SkillCli`, or `appsettings.json` next to `simple-architecture-mcp`; the per-system programs don't read `appsettings.json`, so for them use the environment variable):
 
 | Value | Effect |
 | --- | --- |

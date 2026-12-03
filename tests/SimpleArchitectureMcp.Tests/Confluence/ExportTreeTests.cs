@@ -127,6 +127,24 @@ public class ExportTreeTests
     }
 
     [Fact]
+    public async Task More_than_a_hundred_children_are_all_exported()
+    {
+        var dir = NewTarget();
+        var api = new TreeAdapter();
+        var many = Enumerable.Range(100, 150).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        api.Pages["1"] = ("Root", many);
+        foreach (var id in many)
+        {
+            api.Pages[id] = ($"Page {id}", []);
+        }
+
+        var result = await new ConfluenceService(api).ExportTreeAsync("1", dir, 1, 500, attachments: false, intoExisting: false, Ct);
+
+        Assert.Equal($"Exported 151 pages (depth 1) to {Path.GetFullPath(dir)}.", result);
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
     public async Task An_unreadable_child_is_skipped()
     {
         var dir = NewTarget();

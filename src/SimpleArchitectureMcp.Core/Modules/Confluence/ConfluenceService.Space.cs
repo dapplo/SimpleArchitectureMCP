@@ -82,7 +82,7 @@ public sealed partial class ConfluenceService
         }
 
         var target = LocalTargetFolder.Validate(targetDir, intoExisting || overwrite);
-        var info = await Api.GetSpaceRootsAsync(key, MaxChildrenLimit, ct).ConfigureAwait(false);
+        var info = await Api.GetSpaceRootsAsync(key, maxPages + 1, ct).ConfigureAwait(false);   // one more: were some left out?
         var roots = info.RootPages.Where(r => PageIdPattern(r.Id)).ToList();
         if (info.HomepageId is { } home && roots.FindIndex(r => r.Id == home) is var at and > 0)
         {
@@ -112,11 +112,11 @@ public sealed partial class ConfluenceService
                 rootNodes.Add(new TreeNode(root.Id, name, name + ".md", 0));
             }
         }
-        var (nodes, truncated) = await PlanTreeAsync(rootNodes, MaxSpaceDepth, maxPages, progress, ct).ConfigureAwait(false);
-        truncated |= roots.Count > maxPages || info.RootPages.Count >= MaxChildrenLimit;
+        var (nodes, truncated) = await PlanTreeAsync(rootNodes, MaxSpaceDepth, maxPages, progress, ct, reportDeeper: true).ConfigureAwait(false);
+        truncated |= roots.Count > maxPages;
         var counts = await WriteTreeAsync(target, nodes, attachments, overwrite, progress, ct).ConfigureAwait(false);
         return Summary(counts, $" of space {info.Key} ({info.Name})", target.Path, attachments,
-            truncated ? $"limit reached (max_pages={maxPages}, or over {MaxChildrenLimit} pages on one level), some pages may be left out" : null);
+            truncated ? $"limit reached (max_pages={maxPages}, or deeper than {MaxSpaceDepth} levels), some pages may be left out" : null);
     }
 
     private async Task<string> FindByTitleAsync(string space, string title, string? reference, CancellationToken ct)

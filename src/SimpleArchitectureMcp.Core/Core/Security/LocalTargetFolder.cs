@@ -7,8 +7,9 @@ namespace SimpleArchitectureMcp.Server.Core.Security;
 /// Guards for tools that write a whole folder of files (an unpacked export) on the user's machine. On top of the
 /// <see cref="PathGuard"/> rules for single files (no hidden or AppData folders, links followed), the target must not
 /// be a file-system root, an operating-system or program folder, or simple-architecture-mcp's own install, skill or
-/// settings folder. It must be empty or new unless the caller allows an existing folder, and even then files are only
-/// ever created, never replaced (<see cref="CreateNew"/>).
+/// settings folder. It must be empty or new unless the caller allows an existing folder. Files are created with
+/// <see cref="CreateNew"/>, which never replaces one; only <see cref="Create"/> with <c>overwrite</c> replaces files,
+/// and never outside the target.
 /// </summary>
 public static class LocalTargetFolder
 {

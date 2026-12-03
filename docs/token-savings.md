@@ -4,7 +4,7 @@ simple-architecture-mcp is a small MCP server that runs on your own machine and 
 
 | | Without simple-architecture-mcp | With simple-architecture-mcp |
 | --- | --- | --- |
-| Tool definitions sent with every request | Every tool of every server you connect, used or not | Only tools of modules you configured: 6–7 per provider (Confluence ≈ 0.8 K tokens, Jira ≈ 0.7 K, GitHub ≈ 0.7 K) |
+| Tool definitions sent with every request | Every tool of every server you connect, used or not | Only tools of modules you configured: 6–9 per provider (Confluence ≈ 1.1 K tokens, Jira ≈ 0.7 K, GitHub ≈ 0.7 K) |
 | A typical answer (search, get) | Raw API JSON: URLs, ids, user objects, reactions | One line per hit, or Markdown with a short front matter |
 | Changing several things on an item | Several tool calls, each answered with a full object | One call, answered with one confirmation line |
 | Credentials | Often a hosted service or a token in a config file per client | Your own token, stored per user on your machine, used only from `localhost` |
@@ -23,7 +23,7 @@ Fewer tokens also mean faster answers, less pressure on the context window (so l
 These come from the core, so each new provider gets them for free:
 
 * **Unconfigured modules cost zero tokens.** Their tools are hidden from `tools/list` until the module has valid settings, and they appear the moment you save the settings page (no restart).
-* **Each client gets only the tools it needs.** `/mcp` serves every configured tool. `/mcp/jira,github` serves only those modules, `/mcp/confluence,-confluence_export_page` hides one tool, and `/mcp/readonly` (or `/mcp/jira+readonly`) only the tools that change nothing. Point each client at the endpoint it needs; all of them run in the same process on the same port. For stdio, pass `--tools jira,github`; `SimpleArchitectureMcp:Tools` sets the default for `/mcp`. With all five modules configured, `/mcp` is 13 KB (~3,250 tokens), `/mcp/jira,github` 5.5 KB (~1,380) and `/mcp/jira+readonly` 0.7 KB (~170).
+* **Each client gets only the tools it needs.** `/mcp` serves every configured tool. `/mcp/jira,github` serves only those modules, `/mcp/confluence,-confluence_export_page` hides one tool, and `/mcp/readonly` (or `/mcp/jira+readonly`) only the tools that change nothing. Point each client at the endpoint it needs; all of them run in the same process on the same port. For stdio, pass `--tools jira,github`; `SimpleArchitectureMcp:Tools` sets the default for `/mcp`. With all five modules configured, `/mcp` is 14.6 KB (~3,650 tokens), `/mcp/jira,github` 5.5 KB (~1,380) and `/mcp/jira+readonly` 0.7 KB (~170).
 * **Compact schemas.** The SDK's `"type":["string","null"],"default":null` for every optional parameter becomes `"type":"string"` (it is optional by not being required), which takes about 10% off the tool list.
 * **Few, terse tools.** Each provider has six to ten tools with short descriptions and flat, primitive parameters. Related operations are merged where it makes sense, for example one `github_update_issue` for edit, close, labels and assignees.
 * **Lean results.** DTOs map only the fields that are printed, and everything else is dropped while deserializing. Lists come back as one `id | title | …` line per item, and documents as Markdown with a small front matter.

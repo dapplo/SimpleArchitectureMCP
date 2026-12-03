@@ -56,9 +56,41 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
         ToolErrors.RunAsync("confluence_export_tree", Service,
             () => confluence.ExportAsync(page_id, space, target_dir, depth, max_pages, attachments, into_existing, overwrite, Notifications(progress), cancellationToken), cancellationToken);
 
-    /// <summary>MCP progress notifications, sent only when the client asked for them (a progress token in the call).</summary>
-    private static Progress<WorkProgress>? Notifications(IProgress<ProgressNotificationValue>? progress) =>
-        progress is null ? null : new(p => progress.Report(new ProgressNotificationValue { Progress = p.Done, Total = p.Total, Message = p.Message }));
+    /// <summary>
+    /// MCP progress notifications, sent only when the client asked for them (a progress token in the call). The MCP
+    /// spec requires the progress value to increase with every notification, so of the planning reports (all at 0)
+    /// only the first is sent; the rest follow as pages are written.
+    /// </summary>
+    internal static IProgress<WorkProgress>? Notifications(IProgress<ProgressNotificationValue>? progress)
+    {
+        if (progress is null)
+        {
+            return null;
+        }
+
+        var gate = new Lock();
+        var last = -1;
+        return new SyncProgress(p =>
+        {
+            lock (gate)
+            {
+                if (p.Done <= last)
+                {
+                    return;
+                }
+
+                last = p.Done;
+            }
+
+            progress.Report(new ProgressNotificationValue { Progress = p.Done, Total = p.Total, Message = p.Message });
+        });
+    }
+
+    /// <summary>Reports on the caller's thread, in order (<see cref="Progress{T}"/> posts to the thread pool and may reorder).</summary>
+    private sealed class SyncProgress(Action<WorkProgress> report) : IProgress<WorkProgress>
+    {
+        public void Report(WorkProgress value) => report(value);
+    }
 
     [McpServerTool(Name = "confluence_get_page_children", ReadOnly = true, Idempotent = true)]
     [Description("List child pages as id | title.")]

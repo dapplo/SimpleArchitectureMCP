@@ -38,6 +38,14 @@ public static class SingleSkill
     /// <summary>Tests: the user's config folder (in the current async flow).</summary>
     internal static void UseUserFolder(string? folder) => UserFolderOverride.Value = folder;
 
+    private static readonly AsyncLocal<bool?> TerminalOverride = new();
+
+    /// <summary>Tests: whether <c>config</c> runs in a terminal (in the current async flow).</summary>
+    internal static void UseTerminal(bool? terminal) => TerminalOverride.Value = terminal;
+
+    /// <summary>A person at a terminal: stdin isn't redirected (an agent pipes it).</summary>
+    private static bool InTerminal => TerminalOverride.Value ?? !Console.IsInputRedirected;
+
     private static readonly AsyncLocal<string?> ProgramOverride = new();
 
     /// <summary>Tests: the program <c>install</c> copies (in the current async flow).</summary>
@@ -171,8 +179,8 @@ public static class SingleSkill
 
     private static CliCommand Config(string self) => new(SkillCli.Verb, "config", "", self,
         "The user sets URL, token and other settings (asks in the terminal, tests the connection). Not for agents.",
-        [new("show", CliKind.Bool, "Only show the settings (tokens as set / not set)"),
-         new("clear", CliKind.Bool, "Remove the settings and the stored tokens")],
+        [new("show", CliKind.Bool, "Only show the settings (tokens as set / not set); works without a terminal"),
+         new("clear", CliKind.Bool, "Remove the settings and the stored tokens (in a terminal)")],
         (sp, a, ct) => ConfigAsync(self, sp, a, ct));
 
     private static async Task<string> ConfigAsync(string self, IServiceProvider sp, CliInvocation a, CancellationToken ct)
@@ -186,6 +194,13 @@ public static class SingleSkill
             return Show(modules, config, store);
         }
 
+        if (!InTerminal)
+        {
+            // --clear too: it deletes the stored tokens, which only the user may do.
+            throw new CliUsageException(
+                $"'{self} config' {(a.Bool("clear") ? "removes the settings and tokens" : "asks for tokens")}, so the user runs it themselves in a terminal. Agents: don't run it, and never ask for tokens.");
+        }
+
         if (a.Bool("clear"))
         {
             foreach (var module in modules)
@@ -197,14 +212,10 @@ public static class SingleSkill
                 }
             }
 
-            File.Delete(ConfigFile());
-            return $"Removed {ConfigFile()} and the stored tokens.";
-        }
-
-        if (Console.IsInputRedirected)
-        {
-            throw new CliUsageException(
-                $"'{self} config' asks for tokens, so the user runs it themselves in a terminal. Agents: don't run it, and never ask for tokens.");
+            // Named before deleting: once a skill's own config.json is gone, ConfigFile() points at the user's file.
+            var removed = ConfigFile();
+            File.Delete(removed);
+            return $"Removed {removed} and the stored tokens.";
         }
 
         var file = ConfigFile();

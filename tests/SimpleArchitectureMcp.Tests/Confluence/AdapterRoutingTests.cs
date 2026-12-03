@@ -94,6 +94,39 @@ public class AdapterRoutingTests
     }
 
     [Fact]
+    public async Task Cloud_children_and_space_roots_follow_the_cursor()
+    {
+        var (api, http) = Create("https://acme.atlassian.net/wiki", "a@b.c");
+        http.On("GET", "/wiki/api/v2/pages/42/children?limit=250",
+                """{"results":[{"id":"43","title":"A"}],"_links":{"next":"/wiki/api/v2/pages/42/children?limit=250&cursor=c%2B1"}}""")
+            .On("GET", "/wiki/api/v2/pages/42/children?limit=250&cursor=c%2B1", """{"results":[{"id":"44","title":"B"}],"_links":{}}""")
+            .On("GET", "/wiki/api/v2/spaces?keys=OPS&limit=1", """{"results":[{"id":"777","key":"OPS","name":"Ops","homepageId":"1"}]}""")
+            .On("GET", "/wiki/api/v2/spaces/777/pages?depth=root&status=current&limit=3",
+                """{"results":[{"id":"1","title":"Home"},{"id":"2","title":"Other"}],"_links":{"next":"/wiki/api/v2/spaces/777/pages?cursor=x"}}""")
+            .On("GET", "/wiki/api/v2/spaces/777/pages?depth=root&status=current&limit=1&cursor=x", """{"results":[{"id":"3","title":"Third"}]}""");
+
+        Assert.Equal(["43", "44"], (await api.GetChildrenAsync("42", 500, Ct)).Select(c => c.Id));
+        Assert.Equal(["1", "2", "3"], (await api.GetSpaceRootsAsync("OPS", 3, Ct)).RootPages.Select(c => c.Id));
+    }
+
+    [Fact]
+    public async Task DataCenter_children_and_space_roots_page_by_start()
+    {
+        var (api, http) = Create("https://wiki.corp/confluence", null);
+        http.On("GET", "/confluence/rest/api/content/42/child/page?limit=100",
+                """{"results":[{"id":"43","title":"A"},{"id":"44","title":"B"}],"_links":{"next":"/rest/api/content/42/child/page?limit=2&start=2"}}""")
+            .On("GET", "/confluence/rest/api/content/42/child/page?limit=98&start=2", """{"results":[{"id":"45","title":"C"}],"_links":{}}""")
+            .On("GET", "/confluence/rest/api/space/OPS?expand=homepage", """{"key":"OPS","name":"Ops","homepage":{"id":"1"}}""")
+            .On("GET", "/confluence/rest/api/space/OPS/content/page?depth=root&limit=2",
+                """{"results":[{"id":"1","title":"Home"}],"_links":{"next":"/rest/api/space/OPS/content/page?depth=root&start=1"}}""")
+            .On("GET", "/confluence/rest/api/space/OPS/content/page?depth=root&limit=1&start=1", """{"results":[{"id":"2","title":"Other"}],"_links":{"next":"…"}}""");
+
+        Assert.Equal(["43", "44", "45"], (await api.GetChildrenAsync("42", 100, Ct)).Select(c => c.Id));
+        Assert.Equal(["1", "2"], (await api.GetSpaceRootsAsync("OPS", 2, Ct)).RootPages.Select(c => c.Id));
+        Assert.Equal(4, http.Requests.Count(r => r.PathAndQuery.Contains("page?", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task Errors_surface_confluence_message()
     {
         var (api, http) = Create("https://acme.atlassian.net", "a@b.c");

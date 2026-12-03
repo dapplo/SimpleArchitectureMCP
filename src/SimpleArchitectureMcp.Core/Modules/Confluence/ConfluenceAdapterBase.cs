@@ -245,6 +245,27 @@ public abstract partial class ConfluenceAdapterBase(IHttpClientFactory httpClien
         return text.Length <= max ? text : text[..max].TrimEnd() + "…";
     }
 
+    /// <summary>A query parameter of a (relative) link, unescaped; null when absent.</summary>
+    protected static string? QueryValue(string? link, string name)
+    {
+        var q = link?.IndexOf('?', StringComparison.Ordinal) ?? -1;
+        if (q < 0)
+        {
+            return null;
+        }
+
+        foreach (var pair in link![(q + 1)..].Split('#')[0].Split('&'))
+        {
+            var eq = pair.IndexOf('=', StringComparison.Ordinal);
+            if (eq > 0 && string.Equals(pair[..eq], name, StringComparison.Ordinal) && eq + 1 < pair.Length)
+            {
+                return Uri.UnescapeDataString(pair[(eq + 1)..]);
+            }
+        }
+
+        return null;
+    }
+
     [GeneratedRegex(@"<[^>]*>")]
     private static partial Regex Tags();
 

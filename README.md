@@ -25,7 +25,7 @@ See [docs/token-savings.md](docs/token-savings.md) for what this brings, why it 
 | Technique | Effect |
 | --- | --- |
 | Tools of unconfigured modules are **hidden from `tools/list`** | Unused integrations add zero schema tokens |
-| Terse tool descriptions, primitive parameters | All 9 Confluence tool schemas total ≈ 3.4 KB (~880 tokens); the 7 Jira tools ≈ 2.8 KB (~700 tokens); the 6 GitHub tools ≈ 2.7 KB (~670 tokens); the 3 Archi tools ≈ 3.5 KB (~880 tokens); `migrate_issues` ≈ 0.8 KB (~200 tokens) |
+| Terse tool descriptions, primitive parameters | All 9 Confluence tool schemas total ≈ 4.3 KB (~1,080 tokens); the 7 Jira tools ≈ 2.8 KB (~700 tokens); the 6 GitHub tools ≈ 2.7 KB (~670 tokens); the 4 Archi tools ≈ 4.0 KB (~1,000 tokens); `migrate_issues` ≈ 0.8 KB (~200 tokens) |
 | Workflow **skills over MCP** (`skills/list`), shown only while the tools they drive are | A client loads a skill's name and description up front and its instructions only when it uses it (see [Skills](#skills)) |
 | Per-client tool scopes | `/mcp/jira,github`, `/mcp/readonly`, `--tools jira` (stdio): a client sees only the tools it needs |
 | Jira issues are returned as front matter + **Markdown**, with only the fields that matter | No custom fields, avatars, `self` links or changelog |
@@ -95,62 +95,48 @@ Uploads (up to 25 MB) go to a temporary folder that is deleted after the convers
 ```
 SimpleArchitectureMcp.slnx
 src/
-  SimpleArchitectureMcp.Core/              The modules and services, without ASP.NET or the MCP SDK; shared by the server and the per-system programs
-                                 (Core/Cli: SkillCli, SingleSkill; Core/Security: CredentialStore; AgentSkills/; Modules/<system>/ options, adapters, services, CLI commands)
-  SimpleArchitectureMcp.Cli/               One small program per system: dotnet publish -r <rid> -p:SkillModule=jira|confluence|github|archi|migration
-  SimpleArchitectureMcp.Server/            Native AOT MCP server (assembly: simple-architecture-mcp): MCP tools (Modules/<system>/*Tools.cs), settings page, Polly
-    Program.cs                   Composition root: JSON contexts, MCP server, modules
+  SimpleArchitectureMcp.Core/      The modules and services, without ASP.NET or the MCP SDK; shared by the server and the per-system programs
+    CoreModules.cs                 Every module's services (no MCP tools), for the Skill CLI
     Core/
-      Http/                      Named HttpClient per module: auth handler, payload metrics, rate-limit waits, resilience
-      Json/                      DevToolsJson: combines module JsonSerializerContexts (TypeInfoResolverChain)
-      Markdown/                  Shared Markdown parser (AST) used by provider emitters
-      Modules/                   ModuleRegistry (enabled/disabled modules, /health)
-      Skills/                    ModuleSkills: serves Skills/ over the MCP Skills extension; AgentSkillPackages/Clients: downloadable skills
-      Cli/                       SkillCli: `simple-architecture-mcp skill …`, the command line the Agent Skills call
-      Tools/                     ToolErrors: one error policy for every tool (short messages, no stack traces)
-      Security/                  Loopback-only Kestrel binding, optional API key
-      Telemetry/                 OpenTelemetry setup, custom metrics
-    Skills/<name>/SKILL.md       Built-in workflow skills served over MCP (embedded in the binary)
-    AgentSkills/<name>/SKILL.md  Downloadable Agent Skills (one per domain), _shared/execution.md (rules in every skill), _scripts/ (optional wrappers)
-    ServerModules.cs             The module list shared by the MCP server and the Skill CLI
-    Modules/Confluence/          The Confluence vertical slice
-      ConfluenceModule.cs        AddConfluenceModule(): conditional registration
-      ConfluenceOptions.cs       Options, deployment auto-detection, auth
-      IConfluenceApiAdapter.cs   Deployment-specific REST surface
-      CloudConfluenceAdapter.cs  REST v2 pages (+ v1 CQL search)
+      Cli/                         SkillCli (`skill …` command line), SkillCommands (one per MCP tool), SingleSkill (per-system programs: config, install)
+      Http/                        Named HttpClient per module: auth handler, payload metrics, rate-limit waits, retries
+      Markdown/                    Shared Markdown parser (AST) used by provider emitters
+      Modules/                     ModuleRegistry (enabled/disabled modules, settings form, /health), ModuleConversion
+      Security/                    PathGuard, LocalFiles, LocalSavePath, LocalTargetFolder (file and folder guards), CredentialStore, OwnTempFolder
+      Settings/                    SettingsStore (per-user settings.json), LegacyNames (devtools-mcp migration)
+      Skills/                      AgentSkillPackages/Clients: downloadable Agent Skills; StableExecutablePath (Homebrew)
+      Tools/                       ErrorText (short error sentences), WorkProgress
+    AgentSkills/<name>/SKILL.md    Downloadable Agent Skills (one per system), _shared/execution.md (rules in every skill), _scripts/ (optional wrappers)
+    Modules/Confluence/            The Confluence vertical slice
+      ConfluenceModule.cs          AddConfluenceServices(): services and the settings form
+      ConfluenceOptions.cs         Options, deployment auto-detection, auth
+      IConfluenceApiAdapter.cs     Deployment-specific REST surface
+      CloudConfluenceAdapter.cs    REST v2 pages (+ v1 CQL search)
       DataCenterConfluenceAdapter.cs  REST v1 content API, context path respected
-      ConfluenceJsonContext.cs   Source-generated DTOs
+      ConfluenceJsonContext.cs     Source-generated DTOs
       ConfluenceMarkupConverter*.cs   Storage XHTML <-> Markdown
-      ConfluenceService.cs       Versioning, validation, compact output
-      ConfluenceTools.cs         The 8 MCP tools
-      DrawioMacro.cs             The draw.io app's macro in storage format
-    Modules/Jira/                The Jira vertical slice (same shape: options, connection, adapters, service, tools)
-      JiraAdapterBase.cs         REST API v2 on Cloud and Data Center
-      CloudJiraAdapter.cs        /search/jql, users by accountId
-      DataCenterJiraAdapter.cs   /search, users by name, context path respected
-      JiraWikiConverter.cs       Jira wiki markup <-> Markdown
-      JiraService.cs             Validation, user resolution, compact output
-      JiraTools.cs               The 7 MCP tools
-    Modules/GitHub/              The GitHub issues slice (github.com, ghe.com, Enterprise Server)
-      GitHubModule.cs            AddGitHubModule(): conditional registration, settings form
-      GitHubOptions.cs           Token, Enterprise URL -> API root, default repository
-      GitHubApi.cs               REST calls (Utf8JsonWriter request bodies)
-      GitHubJsonContext.cs       Source-generated DTOs
-      GitHubService.cs           Validation, repo resolution, compact output
-      GitHubTools.cs             The 6 MCP tools
-    Modules/Migration/           migrate_issues: Jira <-> GitHub copy on the server, user map, local migration record
-    Modules/Archi/               ArchiMate diagrams through a local Archi install
-      ArchiModule.cs             AddArchiModule(): conditional registration, settings form
-      ArchiOptions.cs            Executable, renderer, output folder, scale, timeout
-      ArchiModelSpec.cs          The compact JSON model (source-generated context)
-      ExchangeModelBuilder.cs    JSON -> Open Exchange Format XML with automatic layout
-      ArchiRunner.cs             Runs Archi's command line (xvfb-run on headless Linux)
-      ArchiService.cs            Render via HTML report or jArchi script, collect PNGs
-      DrawioConverter.cs         Exchange XML -> draw.io file (ArchiMate 3 shapes)
-      ArchiTools.cs              The 3 MCP tools
-  SimpleArchitectureMcp.AppHost/           Aspire 17 AppHost
-tests/SimpleArchitectureMcp.Tests/         xUnit v3 tests, grouped by slice
-.vscode/mcp.json                 VS Code / GitHub Copilot client config
+      ConfluenceService*.cs        Versioning, validation, compact output; exports (.Export), page trees (.Tree), spaces and page links (.Space)
+      DrawioMacro.cs               The draw.io app's macro in storage format
+    Modules/Jira/                  The Jira slice (same shape: options, connection, adapters, service)
+      JiraAdapterBase.cs           REST API v2 on Cloud and Data Center
+      CloudJiraAdapter.cs          /search/jql, users by accountId
+      DataCenterJiraAdapter.cs     /search, users by name, context path respected
+      JiraWikiConverter.cs         Jira wiki markup <-> Markdown
+      JiraService.cs               Validation, user resolution, compact output
+    Modules/GitHub/                The GitHub issues slice (github.com, ghe.com, Enterprise Server): options, GitHubApi, service
+    Modules/Migration/             Jira <-> GitHub copy, user map, local migration record
+    Modules/Archi/                 ArchiMate: compact JSON model, Open Exchange builder, ArchiRunner (xvfb-run on headless Linux), draw.io converter, layout capture
+  SimpleArchitectureMcp.Server/    Native AOT MCP server (assembly: simple-architecture-mcp)
+    Program.cs                     Composition root: JSON contexts, MCP server, modules
+    ServerModules.cs               The module list (JSON contexts and MCP tools) for the server and its `skill` command line
+    Core/                          Server-only parts: Polly resilience, DevToolsJson, ModuleToolGate and ToolScope, loopback binding and API key,
+                                   settings page and endpoints, MCP client configs, ModuleSkills, telemetry, ToolErrors, ToolSchemaCompactor
+    Modules/<system>/              <System>McpModule.cs (services + tools) and <System>Tools.cs: Confluence 9, Jira 7, GitHub 6, Archi 4, Migration 1 MCP tools
+    Skills/<name>/SKILL.md         Built-in workflow skills served over MCP (embedded in the binary)
+  SimpleArchitectureMcp.Cli/       One small program per system: dotnet publish -r <rid> -p:SkillModule=jira|confluence|github|archi|migration
+  SimpleArchitectureMcp.AppHost/   Aspire 17 AppHost
+tests/SimpleArchitectureMcp.Tests/ xUnit v3 tests, grouped by slice
+.vscode/mcp.json                   VS Code / GitHub Copilot client config
 ```
 
 ## Confluence tools
@@ -228,7 +214,7 @@ Jira configuration mirrors Confluence: `Jira:BaseUrl`, `Jira:Email` (Cloud only)
 | Tool | Inputs | Returns |
 | --- | --- | --- |
 | `github_search_issues` | `query` (GitHub search syntax), `repo?`, `limit` (20, max 50), `page` (1) | `#n \| state \| title \| labels \| assignees \| yyyy-MM-dd` per hit, then `next page: n` when there are more (GitHub search stops at 1,000 results) |
-| `github_get_issue` | `number`, `repo?`, `comments` (latest 20, 0–100) | Front matter (state, author, labels, assignees, milestone, url) + body + `[comment_id] @author date` comments |
+| `github_get_issue` | `number`, `repo?`, `comments` (latest 5, 0–100) | Front matter (state, author, labels, assignees, milestone, url) + body + `[comment_id] @author date` comments |
 | `github_create_issue` | `title`, `body?`, `repo?`, `labels?`, `assignees?`, `milestone?` | `Created owner/repo#n \| <url>` |
 | `github_update_issue` | `number`, `repo?`, `title?`, `body?`, `state?`, `state_reason?`, `milestone?` (0 clears), `add_labels?`, `remove_labels?`, `add_assignees?`, `remove_assignees?` | `Updated owner/repo#n: <what changed>.` |
 | `github_comment` | `number`, `body`, `repo?`, `comment_id?` (edit that comment instead) | `Commented <id> \| <url>` |
@@ -456,26 +442,23 @@ Other clients and the API-key variant: see [docs/clients.md](docs/clients.md).
 
 ## Adding a provider
 
-Create `Modules/<Name>/` with options, DTOs, an adapter and tools, the same way as `Modules/Confluence/` and `Modules/Jira/` (`JiraConnection` shows how to rebuild the adapter when settings change). The wiring, using Jira as the example:
+Create `Modules/<Name>/` in `SimpleArchitectureMcp.Core` with options, DTOs, an adapter and a service, the same way as `Modules/Confluence/` and `Modules/Jira/` (`JiraConnection` shows how to rebuild the adapter when settings change), and the MCP tools in `SimpleArchitectureMcp.Server/Modules/<Name>/`. The wiring, using Jira as the example:
 
 ```csharp
-// Modules/Jira/JiraModule.cs
-public static class JiraModule
+// SimpleArchitectureMcp.Core/Modules/Jira/JiraModule.cs: services and settings, no MCP
+public static IServiceCollection AddJiraServices(this IServiceCollection services, IConfiguration configuration)
 {
-    public static IMcpServerBuilder AddJiraModule(this IMcpServerBuilder mcp, IConfiguration config, JsonSerializerOptions? json = null)
-    {
-        mcp.Services.AddModuleHttpClient("jira", TimeSpan.FromSeconds(30));
-        mcp.Services.AddSingleton(sp => new JiraConnection(config, sp.GetRequiredService<IHttpClientFactory>())); // 1) options, rebuilt on reload
-        mcp.WithTools<JiraTools>(json);                                  // 3) tools, named jira_*
+    services.AddModuleHttpClient("jira", TimeSpan.FromSeconds(30));
+    services.AddSingleton(sp => new JiraConnection(configuration, sp.GetRequiredService<IHttpClientFactory>())); // 1) options, rebuilt on reload
+    services.AddSingleton(sp => new JiraService(() => sp.GetRequiredService<JiraConnection>().Adapter));
 
-        ModuleRegistry.From(mcp.Services).Add(new ModuleDescriptor       // settings page + tool gate
-        {
-            Name = "jira", Title = "Jira", Section = "Jira", ToolPrefix = "jira_",
-            Settings = [new("BaseUrl", "Base URL", "url", Required: true), new("ApiToken", "API token", "secret", Required: true)],
-            Status = sp => sp.GetRequiredService<JiraConnection>().Status,  // inactive => tools hidden, zero tokens
-        });
-        return mcp;
-    }
+    ModuleRegistry.From(services).Add(new ModuleDescriptor                // settings page + tool gate
+    {
+        Name = "jira", Title = "Jira", Section = "Jira", ToolPrefix = "jira_",
+        Settings = [new("BaseUrl", "Base URL", "url", Required: true), new("ApiToken", "API token", "secret", Required: true)],
+        Status = sp => ...,                                               // inactive => tools hidden, zero tokens
+    });
+    return services;
 }
 
 [JsonSerializable(typeof(JiraIssueDto))]                                  // 2) the module's own JSON context
@@ -483,11 +466,16 @@ internal sealed partial class JiraJsonContext : JsonSerializerContext;
 ```
 
 ```csharp
-// Program.cs
-var json = DevToolsJson.Compose(ConfluenceJsonContext.Default, JiraJsonContext.Default);   // 2) add to TypeInfoResolverChain
-mcp.AddConfluenceModule(builder.Configuration, json.McpOptions);
-mcp.AddJiraModule(builder.Configuration, json.McpOptions);                                  // 3)
+// SimpleArchitectureMcp.Server/Modules/Jira/JiraMcpModule.cs: the MCP tools, named jira_*
+public static IMcpServerBuilder AddJiraModule(this IMcpServerBuilder mcp, IConfiguration configuration, JsonSerializerOptions? json = null)
+{
+    mcp.Services.AddJiraServices(configuration);
+    mcp.WithTools<JiraTools>(json);                                       // 3)
+    return mcp;
+}
 ```
+
+Then add the module in three lists: `ServerModules.Json()` (the JSON context, 2) and `ServerModules.AddAllModules` (3) for the server, `CoreModules.AddAll` for the `skill` command line, and its commands in `SkillCommands` (plus a `SKILL.md` under `AgentSkills/`, and a `SkillModule` case in `SimpleArchitectureMcp.Cli` for its own program).
 
 The settings page renders the new module's form automatically. To offer a manual conversion on its tab, add a `ModuleConversion` to the descriptor's `Conversions` (a `text` or `file` input and a function that returns the file to download). In the AppHost, one `Provider.Create(builder, "jira", "Jira", …)` line gives the `jira-url`, `jira-email` and `jira-token` parameters and the `Jira__*` environment variables (`Modules/GitHub` and its `Provider.Create(builder, "github", "GitHub", withEmail: false, optional: true)` line are a second, smaller example). Prefix the tool names (`jira_*`, `github_*`) so they never collide.
 
