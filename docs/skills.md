@@ -95,7 +95,7 @@ One skill per domain, so an agent loads only what the task needs, and each wrapp
 | `simple-architecture-confluence` | `search`, `get-page`, `get-children`, `export-page`, `export-tree` (also `--space`); writes: `create-page`, `update-page`, `append-page`, `add-drawio` |
 | `simple-architecture-jira` | `search`, `get-issue`, `transition-issue` (lists transitions); writes: `create-issue`, `update-issue`, `transition-issue --transition`, `comment`, `attach-file` |
 | `simple-architecture-github` | `search`, `get-issue`, `list-labels`; writes: `create-issue`, `update-issue`, `comment` |
-| `simple-architecture-archi` | `create-model`, `render-model`, `convert-model --to drawio\|xml\|archimate` (local files only) |
+| `simple-architecture-archi` | `create-model`, `render-model`, `capture-layout`, `convert-model --to drawio\|xml\|archimate` (local files only) |
 | `simple-architecture-migration` | `migrate-issues` (the preview is the dry run) |
 
 Each `SKILL.md` is about 3 KB. Agents load only the name and description (about 60 tokens per skill) until the skill is used.
@@ -110,7 +110,7 @@ simple-architecture-mcp skill install --client <agent> [--scope user|project] [-
 simple-architecture-mcp skill package --out skills.zip [--all] [--with-executable-path] [--wrappers=false]
 ```
 
-**Arguments.** `--name value` or `--name=value`. Repeat list options (`--label a --label b`). Booleans: `--overwrite`, `--overwrite=false`, `--no-render`. Long text (`--body`, `--description`, `--comment`, `--model`) can come inline, from stdin (`--body -`) or from a UTF-8 file (`--body-file page.md`). Files in hidden or AppData folders are refused, as for `jira_attach_file`. Unknown options and stray arguments are errors, so a typo never changes what a write does. Names follow the MCP tool parameters in kebab case, and are stable: new options may be added, existing ones are not renamed.
+**Arguments.** `--name value` or `--name=value`. Repeat list options (`--label a --label b`). Booleans: `--overwrite`, `--overwrite=false`, `--no-render`. Long text (`--body`, `--description`, `--comment`, `--model`) can come inline, from stdin (`--body -`) or from a UTF-8 file (`--body-file page.md`). Files in hidden or AppData folders are refused, as for `jira_attach_file`. Unknown options and stray arguments are errors, so a typo never changes what a write does. Names follow the MCP tool parameters in kebab case (except that list options are singular and repeated, e.g. `--label` for `labels`, and Confluence's `format` is `--body-format`), and are stable: new options may be added, existing ones are not renamed.
 
 **Output.** stdout carries exactly one UTF-8 JSON object (no BOM). Logs go to stderr (warnings only, everything with `--verbose`).
 
@@ -137,7 +137,7 @@ simple-architecture-mcp skill package --out skills.zip [--all] [--with-executabl
 
 ## Policy
 
-`SimpleArchitectureMcp:SkillCli` (environment variable `SimpleArchitectureMcp__SkillCli`, or `appsettings.json` next to the executable):
+`SimpleArchitectureMcp:SkillCli` (environment variable `SimpleArchitectureMcp__SkillCli`, or `appsettings.json` next to `simple-architecture-mcp`; the per-system programs don't read `appsettings.json`, so for them use the environment variable):
 
 | Value | Effect |
 | --- | --- |

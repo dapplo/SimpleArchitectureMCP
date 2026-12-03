@@ -197,6 +197,19 @@ public sealed class SingleSkillTests : IDisposable
     }
 
     [Fact]
+    public async Task Config_clear_names_the_skills_own_file_and_keeps_the_users_settings()
+    {
+        ConfigureUser("https://other.example.com");
+        Configure(Url, Token);
+
+        var (exit, stdout) = await RunAsync(null, "config", "--clear");
+
+        Assert.Equal(0, exit);
+        Assert.Contains($"Removed {Path.Combine(SkillDir, SingleSkill.ConfigFileName)} ", stdout, StringComparison.Ordinal);
+        Assert.True(File.Exists(UserFile));
+    }
+
+    [Fact]
     public async Task Install_copies_the_program_into_a_self_ignoring_skill_folder_and_keeps_settings()
     {
         var program = Path.Combine(_dir, "download", "simple-architecture-jira");

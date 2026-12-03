@@ -197,8 +197,10 @@ public static class SingleSkill
                 }
             }
 
-            File.Delete(ConfigFile());
-            return $"Removed {ConfigFile()} and the stored tokens.";
+            // Named before deleting: once a skill's own config.json is gone, ConfigFile() points at the user's file.
+            var removed = ConfigFile();
+            File.Delete(removed);
+            return $"Removed {removed} and the stored tokens.";
         }
 
         if (Console.IsInputRedirected)
