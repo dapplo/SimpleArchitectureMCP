@@ -126,7 +126,12 @@ public static class LocalTargetFolder
             throw new ArgumentException($"Refusing to write {full}: it lies outside {target.Path} (a link).");
         }
 
-        if (overwrite && File.Exists(full) && !Directory.Exists(full))
+        if (Directory.Exists(full))
+        {
+            throw new ArgumentException($"{full} is a folder; it was left unchanged.");
+        }
+
+        if (overwrite && File.Exists(full))
         {
             File.Delete(full); // a link goes, not what it points at; CreateNew below still refuses a file planted meanwhile
         }
@@ -135,7 +140,8 @@ public static class LocalTargetFolder
         {
             return new FileStream(full, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         }
-        catch (IOException) when (File.Exists(full) || Directory.Exists(full))
+        // Windows reports a folder in the way as access denied rather than as an existing file.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException && (File.Exists(full) || Directory.Exists(full)))
         {
             throw new ArgumentException($"{full} already exists; it was left unchanged.");
         }
