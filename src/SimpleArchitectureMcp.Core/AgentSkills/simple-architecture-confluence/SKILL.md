@@ -23,6 +23,10 @@ Read (no confirmation):
 - `get-children --page-id 123`
 - `export-page --page-id 123 --save-to ./docs/`: saves a `.md` file and returns one line, not the body. `--save-to ./docs/page.zip` also packs all the page's attachments (Markdown links to `attachments/…`).
 
+- `export-tree --page-id 123 --target-dir ./docs/handbook [--depth 1] [--max-pages 50] [--no-attachments]`: saves the
+  page and its child pages (depth 0 = the page alone, max 5) into a new or empty folder: `<title>.md` and
+  `attachments/` per page, a subfolder per child. Never replaces files; `--into-existing` allows a non-empty folder.
+
 Write (changes Confluence):
 - `create-page --space-key KEY --title "..." --body-file page.md [--parent-id 123]`
 - `append-page --page-id 123 --body-file more.md`: keeps existing content and macros.

@@ -1,0 +1,219 @@
+using System.Net;
+using SimpleArchitectureMcp.Server.Core.Security;
+using SimpleArchitectureMcp.Server.Modules.Confluence;
+
+namespace SimpleArchitectureMcp.Tests.Confluence;
+
+public class ExportTreeTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>A page tree: id -> (title, children); every page has an attachment named after its id.</summary>
+    private sealed class TreeAdapter : IConfluenceApiAdapter
+    {
+        public Dictionary<string, (string Title, string[] Children)> Pages { get; } = new()
+        {
+            ["1"] = ("Root", ["2", "3", "4"]),
+            ["2"] = ("Child: A/B", ["5"]),
+            ["3"] = ("attachments", []),       // would clash with the root's attachments folder
+            ["4"] = ("child: a/b", []),        // same file name as page 2, apart from case
+            ["5"] = ("Grandchild", ["6"]),
+            ["6"] = ("Great-grandchild", []),
+        };
+
+        public HashSet<string> Unreadable { get; } = [];
+        public List<string> BodyFetches { get; } = [];
+
+        public ConfluenceDeploymentType DeploymentType => ConfluenceDeploymentType.Cloud;
+
+        public Task<ConfluencePage> GetPageAsync(string pageId, bool includeBody, CancellationToken ct)
+        {
+            if (Unreadable.Contains(pageId))
+            {
+                throw new ConfluenceApiException(HttpStatusCode.Forbidden, "no");
+            }
+
+            if (includeBody)
+            {
+                BodyFetches.Add(pageId);
+            }
+
+            var body = $"<p>Page {pageId}</p><ac:image><ri:attachment ri:filename=\"img{pageId}.png\" /></ac:image>";
+            return Task.FromResult(new ConfluencePage(pageId, Pages[pageId].Title, 1, includeBody ? body : null));
+        }
+
+        public Task<IReadOnlyList<ConfluencePageRef>> GetChildrenAsync(string pageId, int limit, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ConfluencePageRef>>(Pages[pageId].Children.Take(limit).Select(c => new ConfluencePageRef(c, Pages[c].Title)).ToList());
+
+        public Task<IReadOnlyList<ConfluenceAttachmentFile>> GetAttachmentsAsync(string pageId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ConfluenceAttachmentFile>>([new($"img{pageId}.png", "image/png", 3, $"/download/attachments/{pageId}/img{pageId}.png")]);
+
+        public Task<byte[]> DownloadAttachmentAsync(ConfluenceAttachmentFile attachment, long maxBytes, CancellationToken ct) =>
+            Task.FromResult(new byte[] { 1, 2, 3 });
+
+        public Task<IReadOnlyList<ConfluenceSearchHit>> SearchAsync(string cql, int limit, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ConfluencePageRef> CreatePageAsync(string spaceKey, string? parentId, string title, string storageBody, CancellationToken ct) => throw new NotSupportedException();
+        public Task UpdatePageAsync(string pageId, string title, string storageBody, int newVersion, string? versionMessage, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string> RenderStorageAsync(string storage, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ConfluenceAttachment> PutAttachmentAsync(string pageId, string fileName, string contentType, Stream content, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    /// <summary>
+    /// A folder outside the program's folders as the guard sees them. Not the temp folder: on Windows that lives under
+    /// AppData, which the guard refuses. The test runner's folder is declared "not ours" for the current test.
+    /// </summary>
+    private static string NewTarget()
+    {
+        LocalTargetFolder.UseOwnFolders([Path.Combine(AppContext.BaseDirectory, "not-the-target")]);
+        return Path.Combine(AppContext.BaseDirectory, "tree-tests", Guid.NewGuid().ToString("N"));
+    }
+
+    private static string[] Listing(string dir) =>
+        Directory.GetFileSystemEntries(dir, "*", SearchOption.AllDirectories)
+            .Select(p => Path.GetRelativePath(dir, p).Replace('\\', '/'))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+    [Fact]
+    public async Task Writes_the_unpacked_layout_with_a_folder_per_child()
+    {
+        var dir = NewTarget();
+        var result = await new ConfluenceService(new TreeAdapter()).ExportTreeAsync("1", dir, 2, 50, attachments: true, intoExisting: false, Ct);
+
+        Assert.Equal($"Exported 5 pages (depth 2) to {Path.GetFullPath(dir)}, 5 attachments.", result);
+        Assert.Equal(
+        [
+            "Child_ A_B", "Child_ A_B/Child_ A_B.md", "Child_ A_B/Grandchild", "Child_ A_B/Grandchild/Grandchild.md",
+            "Child_ A_B/Grandchild/attachments", "Child_ A_B/Grandchild/attachments/img5.png",
+            "Child_ A_B/attachments", "Child_ A_B/attachments/img2.png",
+            "Root.md",
+            "attachments", "attachments-2", "attachments-2/attachments-2.md", "attachments-2/attachments/img3.png", "attachments/img1.png",
+            "child_ a_b-2", "child_ a_b-2/attachments", "child_ a_b-2/attachments/img4.png", "child_ a_b-2/child_ a_b-2.md",
+        ], Listing(dir).Where(p => p != "attachments-2/attachments").ToArray());
+        Assert.Contains("attachments/img5.png)", await File.ReadAllTextAsync(Path.Combine(dir, "Child_ A_B", "Grandchild", "Grandchild.md"), Ct));
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
+    public async Task Depth_zero_is_the_page_alone_and_attachments_can_be_left_out()
+    {
+        var dir = NewTarget();
+        var api = new TreeAdapter();
+        var result = await new ConfluenceService(api).ExportTreeAsync("1", dir, 0, 50, attachments: false, intoExisting: false, Ct);
+
+        Assert.Equal($"Exported 1 page (depth 0) to {Path.GetFullPath(dir)}.", result);
+        Assert.Equal(["Root.md"], Listing(dir));
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
+    public async Task Max_pages_keeps_the_upper_levels_and_says_so()
+    {
+        var dir = NewTarget();
+        var api = new TreeAdapter();
+        var result = await new ConfluenceService(api).ExportTreeAsync("1", dir, 5, 3, attachments: false, intoExisting: false, Ct);
+
+        Assert.StartsWith($"Exported 3 pages (depth 5) to {Path.GetFullPath(dir)}; limit reached", result);
+        Assert.Equal(["1", "2", "3"], api.BodyFetches);
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
+    public async Task An_unreadable_child_is_skipped()
+    {
+        var dir = NewTarget();
+        var api = new TreeAdapter();
+        api.Unreadable.Add("3");
+        var result = await new ConfluenceService(api).ExportTreeAsync("1", dir, 1, 50, attachments: false, intoExisting: false, Ct);
+
+        Assert.EndsWith(", 1 page not readable.", result);
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
+    public async Task A_non_empty_folder_is_refused_unless_allowed_and_nothing_is_replaced()
+    {
+        var dir = Directory.CreateDirectory(NewTarget()).FullName;
+        var notes = Path.Combine(dir, "notes.md");
+        File.WriteAllText(notes, "mine");
+        var svc = new ConfluenceService(new TreeAdapter());
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => svc.ExportTreeAsync("1", dir, 1, 50, true, intoExisting: false, Ct));
+        Assert.Contains("into_existing=true", ex.Message);
+
+        await svc.ExportTreeAsync("1", dir, 1, 50, true, intoExisting: true, Ct);
+        Assert.Equal("mine", File.ReadAllText(notes));
+        Assert.True(File.Exists(Path.Combine(dir, "Root.md")));
+
+        // A second run would replace the first: refused before anything is written.
+        File.WriteAllText(Path.Combine(dir, "Root.md"), "edited");
+        ex = await Assert.ThrowsAsync<ArgumentException>(() => svc.ExportTreeAsync("1", dir, 1, 50, true, intoExisting: true, Ct));
+        Assert.Contains("nothing was written", ex.Message);
+        Assert.Equal("edited", File.ReadAllText(Path.Combine(dir, "Root.md")));
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Theory]
+    [InlineData(-1, 50)]
+    [InlineData(6, 50)]
+    [InlineData(1, 0)]
+    [InlineData(1, 501)]
+    public async Task Depth_and_page_count_are_capped(int depth, int maxPages)
+    {
+        var dir = NewTarget();
+        await Assert.ThrowsAsync<ArgumentException>(() => new ConfluenceService(new TreeAdapter()).ExportTreeAsync("1", dir, depth, maxPages, true, false, Ct));
+        Assert.False(Directory.Exists(dir));
+    }
+
+    [Fact]
+    public async Task Hidden_program_and_system_folders_are_refused()
+    {
+        var svc = new ConfluenceService(new TreeAdapter());
+        var dir = NewTarget();
+        await Assert.ThrowsAsync<ArgumentException>(() => svc.ExportTreeAsync("1", Path.Combine(dir, ".git", "x"), 1, 50, true, true, Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => svc.ExportTreeAsync("1", Path.GetPathRoot(Path.GetFullPath(dir)), 1, 50, true, true, Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => svc.ExportTreeAsync("1", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), 1, 50, true, true, Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => svc.ExportTreeAsync("1", OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "export")
+            : "/etc/export", 1, 50, true, true, Ct));
+
+        LocalTargetFolder.UseOwnFolders(null); // the real program folder: the test runner's
+        await Assert.ThrowsAsync<ArgumentException>(() => svc.ExportTreeAsync("1", Path.Combine(AppContext.BaseDirectory, "export"), 1, 50, true, true, Ct));
+        Assert.False(Directory.Exists(Path.Combine(AppContext.BaseDirectory, "export")));
+    }
+
+    [Fact]
+    public async Task A_link_inside_an_existing_target_cannot_lead_outside()
+    {
+        var dir = Directory.CreateDirectory(NewTarget()).FullName;
+        var outside = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "tree-tests", "outside-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(dir, "Child_ A_B"), outside);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows without the symlink privilege
+        }
+
+        var target = LocalTargetFolder.Validate(dir, allowExisting: true);
+        Assert.Throws<ArgumentException>(() => LocalTargetFolder.CreateNew(target, Path.Combine(dir, "Child_ A_B", "x.md")));
+        Assert.Throws<ArgumentException>(() => LocalTargetFolder.CreateNew(target, Path.Combine(dir, "..", "escape.md")));
+        Assert.Empty(Directory.GetFileSystemEntries(outside));
+
+        // The whole export refuses too: the child's folder already exists (as a link).
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => new ConfluenceService(new TreeAdapter()).ExportTreeAsync("1", dir, 1, 50, true, true, Ct));
+        Assert.Contains("nothing was written", ex.Message);
+        Directory.Delete(dir, recursive: true);
+        Directory.Delete(outside, recursive: true);
+    }
+
+    [Theory]
+    [InlineData("CON", ".md", "_CON.md")]
+    [InlineData("nul.txt", "", "_nul.txt")]
+    [InlineData("..", ".md", "page.md")]
+    [InlineData("Plan. ", ".md", "Plan.md")]
+    [InlineData("../../etc/passwd", "", "_.._etc_passwd")]
+    public void Titles_become_safe_file_names(string title, string extension, string expected) =>
+        Assert.Equal(expected, LocalSavePath.FileName(title, extension));
+}

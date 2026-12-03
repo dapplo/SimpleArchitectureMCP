@@ -1,0 +1,200 @@
+using System.Text;
+using SimpleArchitectureMcp.Server.Core.Security;
+
+namespace SimpleArchitectureMcp.Server.Modules.Confluence;
+
+/// <summary>
+/// Exports a page and its descendants into a local folder, unpacked: the same layout as a zip export, one folder per
+/// child page.
+/// <code>
+/// target/
+///   Root.md
+///   attachments/…            the root page's attachments
+///   Child A/
+///     Child A.md
+///     attachments/…
+///     Grandchild/
+///       Grandchild.md
+/// </code>
+/// Only files that don't exist yet are created: every planned page folder and file is checked before anything is
+/// written, and each file is opened with <see cref="FileMode.CreateNew"/>.
+/// </summary>
+public sealed partial class ConfluenceService
+{
+    public const int MaxTreeDepth = 5;
+    public const int MaxTreePages = 500;
+    public const int DefaultTreePages = 50;
+    internal const long MaxTreeBytes = 1024L * 1024 * 1024;
+
+    /// <param name="Folder">The page's folder relative to the target ("" for the root page).</param>
+    /// <param name="FileName">The Markdown file in <paramref name="Folder"/>.</param>
+    private sealed record TreeNode(string Id, string Folder, string FileName, int Level);
+
+    /// <summary>
+    /// Writes <paramref name="pageId"/> and its child pages down to <paramref name="depth"/> levels (0: the page
+    /// alone) as Markdown files with their attachments into <paramref name="targetDir"/>. Returns one line.
+    /// </summary>
+    /// <param name="intoExisting">Allow a target folder that already has files; they are never replaced.</param>
+    public async Task<string> ExportTreeAsync(string pageId, string? targetDir, int depth, int maxPages, bool attachments, bool intoExisting, CancellationToken ct)
+    {
+        var id = ValidateId(pageId);
+        if (depth is < 0 or > MaxTreeDepth)
+        {
+            throw new ArgumentException($"depth must be 0 (the page alone) to {MaxTreeDepth}.");
+        }
+
+        if (maxPages is < 1 or > MaxTreePages)
+        {
+            throw new ArgumentException($"max_pages must be 1 to {MaxTreePages}.");
+        }
+
+        // Before any request: a refused folder costs nothing.
+        var target = LocalTargetFolder.Validate(targetDir, intoExisting);
+
+        var (nodes, truncated) = await PlanTreeAsync(id, depth, maxPages, ct).ConfigureAwait(false);
+        EnsureNothingExists(target, nodes);
+
+        int pages = 0, files = 0, missing = 0, failed = 0;
+        long budget = MaxTreeBytes;
+        foreach (var node in nodes)
+        {
+            ConfluencePage page;
+            try
+            {
+                page = await Api.GetPageAsync(node.Id, includeBody: true, ct).ConfigureAwait(false);
+            }
+            catch (ConfluenceApiException) when (node.Level > 0)
+            {
+                failed++; // removed or restricted since it was listed; the rest still goes out
+                continue;
+            }
+
+            var export = await ExportMarkdownAsync(page, attachments, ct, budget).ConfigureAwait(false);
+            var folder = Path.Combine(target.Path, node.Folder);
+            await using (var stream = LocalTargetFolder.CreateNew(target, Path.Combine(folder, node.FileName)))
+            await using (var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+            {
+                await writer.WriteAsync(export.Markdown.AsMemory(), ct).ConfigureAwait(false);
+            }
+
+            foreach (var (path, content) in export.Files)
+            {
+                await using var stream = LocalTargetFolder.CreateNew(target, Path.Combine(folder, path.Replace('/', Path.DirectorySeparatorChar)));
+                await stream.WriteAsync(content, ct).ConfigureAwait(false);
+                budget -= content.Length;
+            }
+
+            pages++;
+            files += export.Files.Count;
+            missing += export.Missing;
+        }
+
+        var sb = new StringBuilder($"Exported {pages} page{(pages == 1 ? "" : "s")} (depth {depth}) to {target.Path}");
+        if (attachments)
+        {
+            sb.Append($", {files} attachment{(files == 1 ? "" : "s")}");
+            if (missing > 0)
+            {
+                sb.Append($", {missing} not included");
+            }
+        }
+
+        if (failed > 0)
+        {
+            sb.Append($", {failed} page{(failed == 1 ? "" : "s")} not readable");
+        }
+
+        if (truncated)
+        {
+            sb.Append($"; limit reached (max_pages={maxPages}, or over {MaxChildrenLimit} children), some pages may be left out");
+        }
+
+        return sb.Append('.').ToString();
+    }
+
+    /// <summary>
+    /// The pages to export, breadth first (so a page limit keeps the upper levels), with their folders and file names.
+    /// Sibling names are unique (case-insensitive) and never <c>attachments</c> or the parent's own file.
+    /// </summary>
+    private async Task<(List<TreeNode> Nodes, bool Truncated)> PlanTreeAsync(string id, int depth, int maxPages, CancellationToken ct)
+    {
+        var root = await Api.GetPageAsync(id, includeBody: false, ct).ConfigureAwait(false);
+        var nodes = new List<TreeNode> { new(root.Id, string.Empty, LocalSavePath.FileName(root.Title, ".md"), 0) };
+        var truncated = false;
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var parent = nodes[i];
+            if (parent.Level >= depth)
+            {
+                continue;
+            }
+
+            if (nodes.Count >= maxPages)
+            {
+                truncated = true;
+                break;
+            }
+
+            var children = await Api.GetChildrenAsync(parent.Id, MaxChildrenLimit, ct).ConfigureAwait(false);
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { AttachmentFolder, parent.FileName };
+            foreach (var child in children)
+            {
+                if (nodes.Count >= maxPages)
+                {
+                    truncated = true;
+                    break;
+                }
+
+                if (!PageIdPattern(child.Id))
+                {
+                    continue;
+                }
+
+                var name = UniqueName(FolderName(child.Title), used);
+                nodes.Add(new TreeNode(child.Id, Path.Combine(parent.Folder, name), name + ".md", parent.Level + 1));
+            }
+
+            truncated |= children.Count >= MaxChildrenLimit;
+        }
+
+        return (nodes, truncated);
+    }
+
+    /// <summary>A page folder name: a safe file name, shorter than for single files so nested paths stay well
+    /// within the 260-character limit Windows still applies without long-path support.</summary>
+    private static string FolderName(string title)
+    {
+        var name = LocalSavePath.FileName(title, string.Empty);
+        return name.Length <= MaxFolderName ? name : LocalSavePath.FileName(name[..MaxFolderName], string.Empty);
+    }
+
+    private const int MaxFolderName = 60;
+
+    private static bool PageIdPattern(string id) => PageId().IsMatch(id);
+
+    /// <summary>
+    /// Refuses before anything is written when a page's folder, the root page's file or its <c>attachments</c>
+    /// folder is already there: an existing target is only ever added to.
+    /// </summary>
+    private static void EnsureNothingExists(LocalTargetFolder.Target target, List<TreeNode> nodes)
+    {
+        if (!target.Existed)
+        {
+            return;
+        }
+
+        var taken = new List<string>();
+        foreach (var node in nodes)
+        {
+            var paths = node.Level == 0
+                ? [Path.Combine(target.Path, node.FileName), Path.Combine(target.Path, AttachmentFolder)]
+                : new[] { Path.Combine(target.Path, node.Folder) };
+            taken.AddRange(paths.Where(p => File.Exists(p) || Directory.Exists(p)));
+        }
+
+        if (taken.Count > 0)
+        {
+            throw new ArgumentException($"{taken[0]}{(taken.Count > 1 ? $" and {taken.Count - 1} more" : "")} already exist{(taken.Count > 1 ? "" : "s")} in {target.Path}; nothing was written. Use a new folder.");
+        }
+    }
+}
