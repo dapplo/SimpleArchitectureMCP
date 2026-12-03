@@ -40,7 +40,7 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
         CancellationToken cancellationToken = default) =>
         ToolErrors.RunAsync("confluence_export_page", Service, () => confluence.ExportPageAsync(page_id, save_to, format, overwrite, cancellationToken), cancellationToken);
 
-    [McpServerTool(Name = "confluence_export_tree")] // destructive: overwrite=true replaces local files
+    [McpServerTool(Name = "confluence_export_tree", Destructive = false)]
     [Description("Save a page and its child pages, or a whole space, into a local folder: <title>.md plus attachments/ per page, one subfolder per child. Returns one line.")]
     public Task<string> ExportTree(
         [Description("Folder, new or empty")] string target_dir,
