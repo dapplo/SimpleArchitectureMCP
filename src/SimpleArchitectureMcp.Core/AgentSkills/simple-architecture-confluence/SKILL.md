@@ -17,6 +17,8 @@ The operations below go in place of `<operation>`.
 stdout is one JSON object: `{"ok":true,"result":"..."}`, or `{"ok":false,"error":{"code","message"}}`.
 Exit codes: 0 ok, 2 bad arguments, 3 not configured, 4 needs `--confirm`, 5 Confluence failed. `<operation> --help` lists options.
 
+`--page-id` and `--parent-id` take the id or the page URL as pasted (`…/pages/123…`, `…?pageId=123`).
+
 Read (no confirmation):
 - `search --query "<CQL or text>" [--space-key KEY] [--limit 10]`: `id | title | space | updated` plus excerpt.
 - `get-page --page-id 123 [--body-format storage]`: front matter and Markdown body.
