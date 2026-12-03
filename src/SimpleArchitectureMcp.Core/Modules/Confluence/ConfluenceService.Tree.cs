@@ -65,7 +65,7 @@ public sealed partial class ConfluenceService
             depth, maxPages, progress, ct).ConfigureAwait(false);
         var counts = await WriteTreeAsync(target, nodes, attachments, overwrite, progress, ct).ConfigureAwait(false);
         return Summary(counts, $" (depth {depth})", target.Path, attachments,
-            truncated ? $"limit reached (max_pages={maxPages}, or over {MaxChildrenLimit} children), some pages may be left out" : null);
+            truncated ? $"limit reached (max_pages={maxPages}), some pages may be left out" : null);
     }
 
     private sealed record TreeCounts(int Pages, int Files, int Missing, int Failed);
@@ -148,8 +148,9 @@ public sealed partial class ConfluenceService
     /// The pages to export, breadth first (so a page limit keeps the upper levels), with their folders and file names.
     /// Sibling names are unique (case-insensitive) and never <c>attachments</c> or the parent's own file.
     /// </summary>
+    /// <param name="reportDeeper">Count pages below <paramref name="depth"/> as left out (a space export).</param>
     private async Task<(List<TreeNode> Nodes, bool Truncated)> PlanTreeAsync(List<TreeNode> roots, int depth, int maxPages,
-        IProgress<WorkProgress>? progress, CancellationToken ct)
+        IProgress<WorkProgress>? progress, CancellationToken ct, bool reportDeeper = false)
     {
         var nodes = new List<TreeNode>(roots);
         var truncated = false;
@@ -158,6 +159,12 @@ public sealed partial class ConfluenceService
             var parent = nodes[i];
             if (parent.Level >= depth)
             {
+                // A space export has no depth of its own: say so when pages lie below its safety limit.
+                if (reportDeeper && !truncated && (await Api.GetChildrenAsync(parent.Id, 1, ct).ConfigureAwait(false)).Count > 0)
+                {
+                    truncated = true;
+                }
+
                 continue;
             }
 
@@ -167,7 +174,8 @@ public sealed partial class ConfluenceService
                 break;
             }
 
-            var children = await Api.GetChildrenAsync(parent.Id, MaxChildrenLimit, ct).ConfigureAwait(false);
+            // Every child that still fits, page by page, plus one to tell whether the limit cut some off.
+            var children = await Api.GetChildrenAsync(parent.Id, maxPages - nodes.Count + 1, ct).ConfigureAwait(false);
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { AttachmentFolder, parent.FileName };
             foreach (var child in children)
             {
@@ -186,7 +194,6 @@ public sealed partial class ConfluenceService
                 nodes.Add(new TreeNode(child.Id, Path.Combine(parent.Folder, name), name + ".md", parent.Level + 1));
             }
 
-            truncated |= children.Count >= MaxChildrenLimit;
             progress?.Report(new WorkProgress(0, nodes.Count, $"listing pages: {nodes.Count} found"));
         }
 
