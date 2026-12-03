@@ -25,7 +25,7 @@ These come from the core, so each new provider gets them for free:
 * **Unconfigured modules cost zero tokens.** Their tools are hidden from `tools/list` until the module has valid settings, and they appear the moment you save the settings page (no restart).
 * **Each client gets only the tools it needs.** `/mcp` serves every configured tool. `/mcp/jira,github` serves only those modules, `/mcp/confluence,-confluence_export_page` hides one tool, and `/mcp/readonly` (or `/mcp/jira+readonly`) only the tools that change nothing. Point each client at the endpoint it needs; all of them run in the same process on the same port. For stdio, pass `--tools jira,github`; `SimpleArchitectureMcp:Tools` sets the default for `/mcp`. With all five modules configured, `/mcp` is 13 KB (~3,250 tokens), `/mcp/jira,github` 5.5 KB (~1,380) and `/mcp/jira+readonly` 0.7 KB (~170).
 * **Compact schemas.** The SDK's `"type":["string","null"],"default":null` for every optional parameter becomes `"type":"string"` (it is optional by not being required), which takes about 10% off the tool list.
-* **Few, terse tools.** Each provider has six to nine tools with short descriptions and flat, primitive parameters. Related operations are merged where it makes sense, for example one `github_update_issue` for edit, close, labels and assignees.
+* **Few, terse tools.** Each provider has six to ten tools with short descriptions and flat, primitive parameters. Related operations are merged where it makes sense, for example one `github_update_issue` for edit, close, labels and assignees.
 * **Lean results.** DTOs map only the fields that are printed, and everything else is dropped while deserializing. Lists come back as one `id | title | …` line per item, and documents as Markdown with a small front matter.
 * **Short errors.** Failures become one actionable sentence ("GitHub API 404: Not Found (missing, or the token has no access)"), not an HTML error page or stack trace.
 * **Measurable.** The `simple_architecture_mcp.tool.output.size` metric records how many characters each tool call returned (see [Measure it yourself](#measure-it-yourself)).
@@ -38,9 +38,9 @@ Some benefits have nothing to do with tokens: it runs locally with your own perm
 
 | Setup | Tools | Size | ≈ Tokens |
 | --- | --- | --- | --- |
-| simple-architecture-mcp Confluence module | 9 | 3.4 KB | ~880 |
+| simple-architecture-mcp Confluence module | 9 | 4.3 KB | ~1,110 |
 
-Measured the same way as for GitHub (compact name, description and input schema). The nine tools are search, get, export (a page to a local file), export tree (a page and its children to a local folder), children, create, update, append and add draw.io diagram (listed only when the draw.io app is installed). There are no space-admin, permission, attachment-admin or user tools to pay for.
+Measured the same way as for GitHub (compact name, description and input schema). The nine tools are search, get, export (a page to a local file), export tree (a page and its children, or a whole space, to a local folder), children, create, update, append and add draw.io diagram (listed only when the draw.io app is installed). There are no space-admin, permission, attachment-admin or user tools to pay for.
 
 ### Variable cost: what each call returns
 

@@ -34,6 +34,8 @@ public static partial class ConfluenceCql
         return $"space = \"{spaceKey}\" AND ({cql}){order}";
     }
 
+    public static bool IsSpaceKey(string key) => SpaceKey().IsMatch(key);
+
     public static bool LooksLikeCql(string query) => CqlOperator().IsMatch(query);
 
     private static string EscapeString(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");

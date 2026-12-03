@@ -6,7 +6,7 @@ using ModelContextProtocol.Server;
 namespace SimpleArchitectureMcp.Server.Modules.Confluence;
 
 /// <summary>
-/// The nine Confluence tools. Descriptions are intentionally terse: every word here is paid for in every prompt.
+/// The Confluence tools. Descriptions are intentionally terse: every word here is paid for in every prompt.
 /// </summary>
 [McpServerToolType]
 public sealed class ConfluenceTools(ConfluenceService confluence)
@@ -25,7 +25,7 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
     [McpServerTool(Name = "confluence_get_page", ReadOnly = true, Idempotent = true)]
     [Description("Get a page (id, title, version, Markdown body). Macros show as **[Confluence Macro: name]**; for pages with complex macros use format=storage here and in confluence_update_page.")]
     public Task<string> GetPage(
-        string page_id,
+        [Description("Id or page URL")] string page_id,
         [Description("markdown or storage")] string format = "markdown",
         CancellationToken cancellationToken = default) =>
         ToolErrors.RunAsync("confluence_get_page", Service, () => confluence.GetPageAsync(page_id, format, cancellationToken), cancellationToken);
@@ -33,7 +33,7 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
     [McpServerTool(Name = "confluence_export_page", Destructive = false, Idempotent = true)]
     [Description("Save a page as a local Markdown file (like confluence_get_page) without returning its body.")]
     public Task<string> ExportPage(
-        string page_id,
+        [Description("Id or page URL")] string page_id,
         [Description(".md file, .zip (Markdown + attachments), or folder (.md named after the title)")] string save_to,
         [Description("markdown or storage")] string format = "markdown",
         [Description("Replace an existing file that is not an earlier export")] bool overwrite = false,
@@ -41,22 +41,29 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
         ToolErrors.RunAsync("confluence_export_page", Service, () => confluence.ExportPageAsync(page_id, save_to, format, overwrite, cancellationToken), cancellationToken);
 
     [McpServerTool(Name = "confluence_export_tree", Destructive = false)]
-    [Description("Save a page and its child pages into a local folder: <title>.md plus attachments/ per page, one subfolder per child. Returns one line.")]
+    [Description("Save a page and its child pages, or a whole space, into a local folder: <title>.md plus attachments/ per page, one subfolder per child. Returns one line.")]
     public Task<string> ExportTree(
-        string page_id,
         [Description("Folder, new or empty")] string target_dir,
+        [Description("Id or page URL")] string? page_id = null,
+        [Description("Instead of page_id: key or link; all pages, depth ignored")] string? space = null,
         [Description("Child levels, 0-5; 0 = page alone")] int depth = 1,
-        [Description("Max 500")] int max_pages = ConfluenceService.DefaultTreePages,
+        [Description("Default 50, max 500; space: 1000, max 5000")] int? max_pages = null,
         bool attachments = true,
         [Description("Allow a non-empty target_dir (existing files are kept)")] bool into_existing = false,
         [Description("Replace existing files (only inside target_dir)")] bool overwrite = false,
+        IProgress<ProgressNotificationValue>? progress = null,
         CancellationToken cancellationToken = default) =>
-        ToolErrors.RunAsync("confluence_export_tree", Service, () => confluence.ExportTreeAsync(page_id, target_dir, depth, max_pages, attachments, into_existing, overwrite, cancellationToken), cancellationToken);
+        ToolErrors.RunAsync("confluence_export_tree", Service,
+            () => confluence.ExportAsync(page_id, space, target_dir, depth, max_pages, attachments, into_existing, overwrite, Notifications(progress), cancellationToken), cancellationToken);
+
+    /// <summary>MCP progress notifications, sent only when the client asked for them (a progress token in the call).</summary>
+    private static Progress<WorkProgress>? Notifications(IProgress<ProgressNotificationValue>? progress) =>
+        progress is null ? null : new(p => progress.Report(new ProgressNotificationValue { Progress = p.Done, Total = p.Total, Message = p.Message }));
 
     [McpServerTool(Name = "confluence_get_page_children", ReadOnly = true, Idempotent = true)]
     [Description("List child pages as id | title.")]
     public Task<string> GetPageChildren(
-        string page_id,
+        [Description("Id or page URL")] string page_id,
         int limit = 25,
         CancellationToken cancellationToken = default) =>
         ToolErrors.RunAsync("confluence_get_page_children", Service, () => confluence.GetChildrenAsync(page_id, limit, cancellationToken), cancellationToken);
@@ -67,14 +74,14 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
         string space_key,
         string title,
         [Description("Markdown")] string body,
-        [Description("Parent page id")] string? parent_id = null,
+        [Description("Parent page id or URL")] string? parent_id = null,
         CancellationToken cancellationToken = default) =>
         ToolErrors.RunAsync("confluence_create_page", Service, () => confluence.CreatePageAsync(space_key, parent_id, title, body, cancellationToken), cancellationToken);
 
     [McpServerTool(Name = "confluence_update_page", Idempotent = true)]
     [Description("Replace a page body; version is incremented automatically. Omit title to keep it.")]
     public Task<string> UpdatePage(
-        string page_id,
+        [Description("Id or page URL")] string page_id,
         [Description("Markdown, or storage XHTML if format=storage")] string body,
         string? title = null,
         [Description("markdown or storage")] string format = "markdown",
@@ -85,7 +92,7 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
     [McpServerTool(Name = "confluence_append_to_page", Destructive = false)]
     [Description("Append Markdown to the end of a page without resending its body. Existing macros are preserved.")]
     public Task<string> AppendToPage(
-        string page_id,
+        [Description("Id or page URL")] string page_id,
         [Description("Markdown")] string body,
         string? version_message = null,
         CancellationToken cancellationToken = default) =>
@@ -94,7 +101,7 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
     [McpServerTool(Name = "confluence_add_drawio", Destructive = false)]
     [Description("Upload a .drawio file to a page and show it with the draw.io macro (draw.io app required). Re-running updates the diagram in place.")]
     public Task<string> AddDrawio(
-        string page_id,
+        [Description("Id or page URL")] string page_id,
         [Description("Local .drawio file")] string file,
         [Description("Diagram name; default the file name")] string? name = null,
         [Description("Optional PNG preview")] string? png = null,

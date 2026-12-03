@@ -11,11 +11,19 @@ public class ConversionReferenceTests
     [InlineData("123456", "123456")]
     [InlineData("https://acme.atlassian.net/wiki/spaces/DOC/pages/98765/My+Page", "98765")]
     [InlineData("https://wiki.example.com/pages/viewpage.action?pageId=4242", "4242")]
-    public void Confluence_page_id_or_url(string reference, string id) =>
+    [InlineData(" https://acme.atlassian.net/wiki/spaces/DOC/pages/edit-v2/555 ", "555")]
+    [InlineData("https://confluence.example.com/x/D4AB", "98319")]
+    [InlineData("https://acme.atlassian.net/wiki/x/A4CCUAE", "5645697027")]
+    [InlineData("https://wiki.example.com/x/-w?src=contextnavpagetreemode", "255")]
+    public void Confluence_page_id_or_url(string reference, string id)
+    {
         Assert.Equal(id, ConfluenceService.ParsePageReference(reference));
+        Assert.Equal(id, ConfluenceService.ValidateId(reference));   // the tools and the CLI take URLs too
+    }
 
     [Theory]
     [InlineData("https://wiki.example.com/display/DOC/My+Page")]
+    [InlineData("https://wiki.example.com/x/!!")]
     [InlineData("abc")]
     public void Confluence_reference_without_an_id_is_rejected(string reference) =>
         Assert.Throws<ArgumentException>(() => ConfluenceService.ParsePageReference(reference));

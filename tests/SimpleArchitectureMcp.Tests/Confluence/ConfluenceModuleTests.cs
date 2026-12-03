@@ -23,8 +23,17 @@ public class ConfluenceModuleTests
     {
         var (sp, _, _) = Build([]);
         var names = sp.GetServices<McpServerTool>().Select(t => t.ProtocolTool.Name).Order().ToArray();
-        Assert.Equal(["confluence_add_drawio", "confluence_append_to_page", "confluence_create_page", "confluence_export_page", "confluence_export_tree", "confluence_get_page", "confluence_get_page_children",
-            "confluence_search", "confluence_update_page"], names);
+        Assert.Equal(["confluence_add_drawio", "confluence_append_to_page", "confluence_create_page", "confluence_export_page", "confluence_export_tree",
+            "confluence_get_page", "confluence_get_page_children", "confluence_search", "confluence_update_page"], names);
+    }
+
+    [Fact]
+    public void Export_tree_schema_has_no_progress_and_needs_only_the_folder()
+    {
+        var (sp, _, _) = Build([]);
+        var schema = sp.GetServices<McpServerTool>().Single(t => t.ProtocolTool.Name == "confluence_export_tree").ProtocolTool.InputSchema;
+        Assert.DoesNotContain("progress", schema.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(["target_dir"], schema.GetProperty("required").EnumerateArray().Select(e => e.GetString()).ToArray());
     }
 
     [Fact]

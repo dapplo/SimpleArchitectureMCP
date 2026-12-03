@@ -92,7 +92,7 @@ One skill per domain, so an agent loads only what the task needs, and each wrapp
 
 | Skill | Commands |
 | --- | --- |
-| `simple-architecture-confluence` | `search`, `get-page`, `get-children`, `export-page`, `export-tree`; writes: `create-page`, `update-page`, `append-page`, `add-drawio` |
+| `simple-architecture-confluence` | `search`, `get-page`, `get-children`, `export-page`, `export-tree` (also `--space`); writes: `create-page`, `update-page`, `append-page`, `add-drawio` |
 | `simple-architecture-jira` | `search`, `get-issue`, `transition-issue` (lists transitions); writes: `create-issue`, `update-issue`, `transition-issue --transition`, `comment`, `attach-file` |
 | `simple-architecture-github` | `search`, `get-issue`, `list-labels`; writes: `create-issue`, `update-issue`, `comment` |
 | `simple-architecture-archi` | `create-model`, `render-model`, `convert-model --to drawio\|xml\|archimate` (local files only) |
@@ -156,6 +156,8 @@ simple-architecture-mcp skill jira get-issue --issue-key OPS-7 --comments 3
 simple-architecture-mcp skill confluence export-page --page-id 123456 --save-to ./docs/
 simple-architecture-mcp skill confluence export-page --page-id 123456 --save-to ./docs/page.zip       # Markdown + attachments/
 simple-architecture-mcp skill confluence export-tree --page-id 123456 --target-dir ./docs/handbook --depth 2  # page + 2 levels of children, unpacked
+simple-architecture-mcp skill confluence export-tree --space DOC --target-dir ./docs/doc-space        # every page of the space; a status line in a terminal
+simple-architecture-mcp skill confluence export-page --page-id "https://acme.atlassian.net/wiki/spaces/DOC/pages/123456/Handbook" --save-to ./docs/   # a page URL works wherever a page id does
 simple-architecture-mcp skill github create-issue --repo o/r --title "Flaky test" --body-file note.md            # exit 4: preview
 simple-architecture-mcp skill github create-issue --repo o/r --title "Flaky test" --body-file note.md --confirm  # creates it
 simple-architecture-mcp skill archi create-model --model-file shop.json

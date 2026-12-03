@@ -55,7 +55,7 @@ public sealed partial class ConfluenceService
     public async Task<string> GetPageAsync(string pageId, string? format, CancellationToken ct)
     {
         var storage = IsStorage(format);
-        var page = await Api.GetPageAsync(ValidateId(pageId), includeBody: true, ct).ConfigureAwait(false);
+        var page = await Api.GetPageAsync(await ResolvePageIdAsync(pageId, ct).ConfigureAwait(false), includeBody: true, ct).ConfigureAwait(false);
         return RenderPage(page, storage).ToString();
     }
 
@@ -80,7 +80,7 @@ public sealed partial class ConfluenceService
             throw new ArgumentException("A .zip export (Markdown with attachments) needs format=markdown.");
         }
 
-        var page = await Api.GetPageAsync(ValidateId(pageId), includeBody: true, ct).ConfigureAwait(false);
+        var page = await Api.GetPageAsync(await ResolvePageIdAsync(pageId, ct).ConfigureAwait(false), includeBody: true, ct).ConfigureAwait(false);
         var extensions = storage ? StorageExtensions : MarkdownExtensions;
         // Validated after fetching: the default file name comes from the title.
         var file = LocalSavePath.Validate(saveTo, LocalSavePath.FileName(page.Title, extensions[0]), extensions);
@@ -136,7 +136,7 @@ public sealed partial class ConfluenceService
 
     public async Task<string> GetChildrenAsync(string pageId, int limit, CancellationToken ct)
     {
-        var children = await Api.GetChildrenAsync(ValidateId(pageId), Math.Clamp(limit, 1, MaxChildrenLimit), ct).ConfigureAwait(false);
+        var children = await Api.GetChildrenAsync(await ResolvePageIdAsync(pageId, ct).ConfigureAwait(false), Math.Clamp(limit, 1, MaxChildrenLimit), ct).ConfigureAwait(false);
         return children.Count == 0
             ? "No child pages."
             : string.Join('\n', children.Select(c => $"{c.Id} | {c.Title}"));
@@ -149,7 +149,7 @@ public sealed partial class ConfluenceService
             throw new ArgumentException("space_key and title are required.");
         }
 
-        var created = await Api.CreatePageAsync(spaceKey.Trim(), string.IsNullOrWhiteSpace(parentId) ? null : ValidateId(parentId),
+        var created = await Api.CreatePageAsync(spaceKey.Trim(), string.IsNullOrWhiteSpace(parentId) ? null : await ResolvePageIdAsync(parentId, ct).ConfigureAwait(false),
             title.Trim(), ConfluenceMarkupConverter.ToStorage(markdownBody ?? string.Empty), ct).ConfigureAwait(false);
         return $"Created {created.Id} | {created.Title} | {created.WebUrl}";
     }
@@ -157,7 +157,7 @@ public sealed partial class ConfluenceService
     /// <summary>Replaces the body; fetches the current version first and writes version + 1 (one retry on conflict).</summary>
     public async Task<string> UpdatePageAsync(string pageId, string? title, string body, string? format, string? versionMessage, CancellationToken ct)
     {
-        var id = ValidateId(pageId);
+        var id = await ResolvePageIdAsync(pageId, ct).ConfigureAwait(false);
         var storage = IsStorage(format) ? body : ConfluenceMarkupConverter.ToStorage(body ?? string.Empty);
         var version = await WriteWithNextVersionAsync(id, title, _ => storage, includeBody: false, versionMessage, ct).ConfigureAwait(false);
         return $"Updated {id} to version {version}.";
@@ -171,7 +171,7 @@ public sealed partial class ConfluenceService
             throw new ArgumentException("body is required.");
         }
 
-        var id = ValidateId(pageId);
+        var id = await ResolvePageIdAsync(pageId, ct).ConfigureAwait(false);
         var snippet = ConfluenceMarkupConverter.ToStorage(markdownSnippet);
         var version = await WriteWithNextVersionAsync(id, null, current => (current.StorageBody ?? string.Empty) + snippet,
             includeBody: true, versionMessage, ct).ConfigureAwait(false);
@@ -185,7 +185,7 @@ public sealed partial class ConfluenceService
     /// </summary>
     public async Task<string> AddDrawioAsync(string pageId, string filePath, string? name, string? pngPath, string? versionMessage, CancellationToken ct)
     {
-        var id = ValidateId(pageId);
+        var id = await ResolvePageIdAsync(pageId, ct).ConfigureAwait(false);
         var file = LocalFiles.ValidateUpload(filePath, MaxDiagramBytes, Size, "file");
         if (!file.Extension.Equals(".drawio", StringComparison.OrdinalIgnoreCase) && !file.Extension.Equals(".xml", StringComparison.OrdinalIgnoreCase))
         {
@@ -255,11 +255,62 @@ public sealed partial class ConfluenceService
         _ => throw new ArgumentException("format must be 'markdown' or 'storage'."),
     };
 
+    /// <summary>A page id, or the id from a pasted page URL (…/pages/123/…, …?pageId=123); the configured host is always used.</summary>
+    internal static bool TryValidateId(string? id, out string pageId)
+    {
+        try
+        {
+            pageId = ValidateId(id);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            pageId = string.Empty;
+            return false;
+        }
+    }
+
     internal static string ValidateId(string? id)
     {
         var trimmed = id?.Trim() ?? string.Empty;
-        return PageId().IsMatch(trimmed) ? trimmed : throw new ArgumentException($"Invalid page id '{id}'. Expected a numeric id.");
+        if (PageId().IsMatch(trimmed))
+        {
+            return trimmed;
+        }
+
+        var m = PageIdInUrl().Match(trimmed);
+        if (m.Success)
+        {
+            return m.Groups[1].Value;
+        }
+
+        var tiny = TinyLink().Match(trimmed);
+        return tiny.Success && TinyLinkPageId(tiny.Groups[1].Value) is { } fromTiny ? fromTiny
+            : throw new ArgumentException($"Invalid page id '{id}'. Expected a numeric id or a page URL (…/pages/123…, …?pageId=123, a …/x/AbC short link, …/display/SPACE/Title, …?spaceKey=SPACE&title=Title, or a space link for its home page).");
     }
+
+    /// <summary>
+    /// The page id in a Confluence short link (<c>/wiki/x/D4AB</c>, <c>/x/D4AB</c>): the id's little-endian bytes, trailing
+    /// zero bytes dropped, Base64 with <c>/</c>→<c>-</c>, <c>+</c>→<c>_</c> and no padding. Decoded offline, no request.
+    /// </summary>
+    internal static string? TinyLinkPageId(string tinyId)
+    {
+        var base64 = tinyId.Replace('-', '/').Replace('_', '+');
+        base64 += new string('A', (4 - base64.Length % 4) % 4);   // 'A' = zero bits, whether '=' or trailing 'A's were dropped
+        Span<byte> bytes = stackalloc byte[12];
+        if (!Convert.TryFromBase64String(base64, bytes, out var length) || (length > 8 && bytes[8..length].IndexOfAnyExcept((byte)0) >= 0))
+        {
+            return null;   // not Base64, or more than 64 bits
+        }
+
+        Span<byte> id = stackalloc byte[8];
+        bytes[..Math.Min(length, 8)].CopyTo(id);
+        var value = System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(id);
+        return value > 0 ? value.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
+    }
+
+    [GeneratedRegex(@"/x/([A-Za-z0-9_-]{1,12})(?:[/?#]|$)")]
+    private static partial Regex TinyLink();
 
     [GeneratedRegex(@"^\d{1,20}$")]
     private static partial Regex PageId();

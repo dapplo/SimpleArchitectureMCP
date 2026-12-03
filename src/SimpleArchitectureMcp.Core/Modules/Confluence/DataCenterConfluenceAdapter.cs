@@ -24,6 +24,15 @@ public sealed class DataCenterConfluenceAdapter(IHttpClientFactory httpClientFac
         return list.Results.Where(r => r.Id is not null).Select(r => new ConfluencePageRef(r.Id!, r.Title ?? string.Empty)).ToList();
     }
 
+    public override async Task<ConfluenceSpaceRoots> GetSpaceRootsAsync(string spaceKey, int limit, CancellationToken ct)
+    {
+        var key = Uri.EscapeDataString(spaceKey);
+        var space = await GetAsync($"rest/api/space/{key}?expand=homepage", ConfluenceJsonContext.Default.V1Space, ct).ConfigureAwait(false);
+        var roots = await GetAsync($"rest/api/space/{key}/content/page?depth=root&limit={limit}", ConfluenceJsonContext.Default.V1ContentList, ct).ConfigureAwait(false);
+        return new ConfluenceSpaceRoots(space.Key ?? spaceKey, space.Name ?? spaceKey, space.Homepage?.Id,
+            roots.Results.Where(r => r.Id is not null).Select(r => new ConfluencePageRef(r.Id!, r.Title ?? string.Empty)).ToList());
+    }
+
     public override async Task<ConfluencePageRef> CreatePageAsync(string spaceKey, string? parentId, string title, string storageBody, CancellationToken ct)
     {
         var request = new V1CreateRequest

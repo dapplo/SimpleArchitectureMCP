@@ -18,11 +18,19 @@ public class ConfluenceServiceTests
 
         public ConfluenceDeploymentType DeploymentType => ConfluenceDeploymentType.DataCenter;
 
-        public Task<IReadOnlyList<ConfluenceSearchHit>> SearchAsync(string cql, int limit, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<ConfluenceSearchHit>>([new("1", "A", "OPS", "2026-01-01", "ex"), new("2", "B", null, null, null)]);
+        public List<string> Queries { get; } = [];
+        public IReadOnlyList<ConfluenceSearchHit>? Hits { get; set; }
+        public List<string> PageIds { get; } = [];
+
+        public Task<IReadOnlyList<ConfluenceSearchHit>> SearchAsync(string cql, int limit, CancellationToken ct)
+        {
+            Queries.Add(cql);
+            return Task.FromResult(Hits ?? [new("1", "A", "OPS", "2026-01-01", "ex"), new("2", "B", null, null, null)]);
+        }
 
         public Task<ConfluencePage> GetPageAsync(string pageId, bool includeBody, CancellationToken ct)
         {
+            PageIds.Add(pageId);
             BodyRequests.Add(includeBody);
             return Task.FromResult(Page with { StorageBody = includeBody ? Page.StorageBody : null });
         }
@@ -111,6 +119,63 @@ public class ConfluenceServiceTests
 
         Assert.Equal("Appended to 7; now version 5.", result);
         Assert.Equal(api.Page.StorageBody + "<ul><li>added</li></ul>", api.Updates.Single().Body);
+    }
+
+    [Fact]
+    public async Task A_display_url_is_looked_up_by_space_and_title()
+    {
+        var api = new FakeAdapter { Hits = [new("41", "Release notes", "DOC", null, null), new("42", "Release Notes", "DOC", null, null)] };
+
+        await new ConfluenceService(api).GetPageAsync("https://wiki.example.com/display/DOC/Release+Notes", null, Ct);
+
+        Assert.Equal("type = page AND space = \"DOC\" AND title = \"Release Notes\"", Assert.Single(api.Queries));
+        Assert.Equal("42", Assert.Single(api.PageIds));   // the exact title wins over a case-insensitive match
+    }
+
+    [Fact]
+    public async Task Ids_page_urls_and_short_links_need_no_search()
+    {
+        var api = new FakeAdapter();
+        var svc = new ConfluenceService(api);
+
+        await svc.GetPageAsync("7", null, Ct);
+        await svc.GetPageAsync("https://acme.atlassian.net/wiki/spaces/DOC/pages/98765/My+Page", null, Ct);
+        await svc.GetPageAsync("https://confluence.example.com/x/D4AB", null, Ct);
+
+        Assert.Empty(api.Queries);
+        Assert.Equal(["7", "98765", "98319"], api.PageIds);
+    }
+
+    [Fact]
+    public async Task A_title_link_is_looked_up_by_space_and_title()
+    {
+        var api = new FakeAdapter { Hits = [new("43", "Release Notes", "DOC", null, null)] };
+
+        await new ConfluenceService(api).GetPageAsync("https://wiki.example.com/pages/viewpage.action?spaceKey=DOC&title=Release+Notes", null, Ct);
+
+        Assert.Equal("type = page AND space = \"DOC\" AND title = \"Release Notes\"", Assert.Single(api.Queries));
+        Assert.Equal("43", Assert.Single(api.PageIds));
+    }
+
+    [Theory]
+    [InlineData("DOC", "DOC")]
+    [InlineData("https://wiki.example.com/display/DOC", "DOC")]
+    [InlineData("https://wiki.example.com/display/DOC/Some+Page", "DOC")]
+    [InlineData("https://acme.atlassian.net/wiki/spaces/DOC/overview", "DOC")]
+    [InlineData("https://acme.atlassian.net/wiki/spaces/~me/pages/123/Title", "~me")]
+    [InlineData("https://wiki.example.com/pages/viewpage.action?spaceKey=DOC&title=X", "DOC")]
+    [InlineData("https://wiki.example.com/spaces/viewspace.action?key=DOC", "DOC")]
+    public void Space_key_from_a_key_or_link(string reference, string key) =>
+        Assert.Equal(key, ConfluenceService.ParseSpaceKey(reference));
+
+    [Theory]
+    [InlineData("https://wiki.example.com/display/DOC/Missing+Page")]
+    [InlineData("https://wiki.example.com/display/D%22OC/Page")]
+    public async Task A_display_url_without_a_page_is_an_argument_error(string url)
+    {
+        var api = new FakeAdapter { Hits = [] };
+
+        await Assert.ThrowsAsync<ArgumentException>(() => new ConfluenceService(api).GetPageAsync(url, null, Ct));
     }
 
     [Fact]

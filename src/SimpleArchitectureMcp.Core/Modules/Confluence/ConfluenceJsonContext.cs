@@ -58,6 +58,8 @@ public sealed class V2Space
 {
     public string? Id { get; set; }
     public string? Key { get; set; }
+    public string? Name { get; set; }
+    public string? HomepageId { get; set; }
 }
 
 public sealed class V2SpaceList
@@ -108,6 +110,8 @@ public sealed class V1Extensions
 public sealed class V1Space
 {
     public string? Key { get; set; }
+    public string? Name { get; set; }
+    public V1Content? Homepage { get; set; }
 }
 
 public sealed class V1Body
@@ -193,6 +197,7 @@ public sealed class ConfluenceError
 [JsonSerializable(typeof(StorageValue))]
 [JsonSerializable(typeof(V1Content))]
 [JsonSerializable(typeof(V1ContentList))]
+[JsonSerializable(typeof(V1Space))]
 [JsonSerializable(typeof(V1SearchResponse))]
 [JsonSerializable(typeof(V1CreateRequest))]
 [JsonSerializable(typeof(V1UpdateRequest))]

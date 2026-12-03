@@ -17,16 +17,18 @@ The operations below go in place of `<operation>`.
 stdout is one JSON object: `{"ok":true,"result":"..."}`, or `{"ok":false,"error":{"code","message"}}`.
 Exit codes: 0 ok, 2 bad arguments, 3 not configured, 4 needs `--confirm`, 5 Confluence failed. `<operation> --help` lists options.
 
+`--page-id`/`--parent-id` also take a page URL as pasted (a space link: its home page).
+
 Read (no confirmation):
 - `search --query "<CQL or text>" [--space-key KEY] [--limit 10]`: `id | title | space | updated` plus excerpt.
 - `get-page --page-id 123 [--body-format storage]`: front matter and Markdown body.
 - `get-children --page-id 123`
-- `export-page --page-id 123 --save-to ./docs/`: saves a `.md` file and returns one line, not the body. `--save-to ./docs/page.zip` also packs all the page's attachments (Markdown links to `attachments/…`).
+- `export-page --page-id 123 --save-to ./docs/`: saves a `.md` file and returns one line, not the body. `--save-to ./docs/page.zip` also packs the attachments (Markdown links to `attachments/…`).
 
 - `export-tree --page-id 123 --target-dir ./docs/handbook [--depth 1] [--max-pages 50] [--no-attachments]`: saves the
-  page and its child pages (depth 0 = the page alone, max 5) into a new or empty folder: `<title>.md` and
-  `attachments/` per page, a subfolder per child. `--into-existing` allows a non-empty folder (keeps its files);
-  `--overwrite` replaces files there, so use it only when the user asks to refresh an export.
+  page and children (depth 0-5) into a new or empty folder: `<title>.md` + `attachments/` per page, a subfolder
+  per child. `--into-existing` keeps files in a non-empty folder; `--overwrite` replaces them (only on request).
+  `--space KEY` (key or link) instead of `--page-id` exports every page of the space (`--max-pages` 1000).
 
 Write (changes Confluence):
 - `create-page --space-key KEY --title "..." --body-file page.md [--parent-id 123]`

@@ -33,6 +33,14 @@ public static class SkillCli
 
     private static string Self => Host.Self;
 
+    private static readonly AsyncLocal<IProgress<WorkProgress>?> ScopedProgress = new();
+
+    /// <summary>
+    /// Progress for long commands (exports): a status line on stderr when it is a terminal, else null, so an agent that
+    /// runs the command gets only the result.
+    /// </summary>
+    public static IProgress<WorkProgress>? Progress { get => ScopedProgress.Value; internal set => ScopedProgress.Value = value; }
+
     /// <summary>Entry point from Program.cs. Console output is UTF-8; anything a library writes to Console.Out goes to stderr.</summary>
     public static async Task<int> RunAsync(string[] args)
     {
@@ -50,13 +58,16 @@ public static class SkillCli
             cts.Cancel();
         };
 
+        var progress = TerminalProgress.ForConsole(stderr);
+        Progress = progress;
         try
         {
             return await RunAsync(args, stdout, stderr, () => new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)),
-                r => redactor = r, configure: null, services: null, cts.Token).ConfigureAwait(false);
+                r => redactor = r, configure: null, services: null, cts.Token, progress).ConfigureAwait(false);
         }
         finally
         {
+            progress?.Clear();
             await stderr.FlushAsync(CancellationToken.None).ConfigureAwait(false);
         }
     }
@@ -65,7 +76,8 @@ public static class SkillCli
     /// <param name="configure">Tests: extra configuration sources, added last.</param>
     /// <param name="services">Tests: replace services (e.g. HTTP handlers) before the provider is built.</param>
     internal static async Task<int> RunAsync(string[] args, Stream stdout, TextWriter stderr, Func<TextReader> stdin,
-        Action<SecretRedactor>? useRedactor, Action<ConfigurationManager>? configure, Action<IServiceCollection>? services, CancellationToken ct)
+        Action<SecretRedactor>? useRedactor, Action<ConfigurationManager>? configure, Action<IServiceCollection>? services, CancellationToken ct,
+        TerminalProgress? progress = null)
     {
         var redactor = SecretRedactor.None;
         stderr = new RedactingWriter(stderr, () => redactor);   // --verbose details and errors, not only logs
@@ -101,6 +113,8 @@ public static class SkillCli
             stdout.Flush();
             return CliExit.Ok;
         }
+
+        progress?.Clear();   // the status line goes before the result is printed
 
         // config and install are run by the user in a terminal: plain text, not the agents' JSON.
         var forPeople = Host.Domain is not null && result.Command is "config" or "install";
