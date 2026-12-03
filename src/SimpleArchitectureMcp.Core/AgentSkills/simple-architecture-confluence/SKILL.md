@@ -23,12 +23,11 @@ Read (no confirmation):
 - `search --query "<CQL or text>" [--space-key KEY] [--limit 10]`: `id | title | space | updated` plus excerpt.
 - `get-page --page-id 123 [--body-format storage]`: front matter and Markdown body.
 - `get-children --page-id 123`
-- `export-page --page-id 123 --save-to ./docs/`: saves a `.md` file and returns one line, not the body. `--save-to ./docs/page.zip` also packs all the page's attachments (Markdown links to `attachments/…`).
+- `export-page --page-id 123 --save-to ./docs/`: saves a `.md` file and returns one line, not the body. `--save-to ./docs/page.zip` also packs the attachments (Markdown links to `attachments/…`).
 
 - `export-tree --page-id 123 --target-dir ./docs/handbook [--depth 1] [--max-pages 50] [--no-attachments]`: saves the
-  page and its child pages (depth 0 = the page alone, max 5) into a new or empty folder: `<title>.md` and
-  `attachments/` per page, a subfolder per child. `--into-existing` allows a non-empty folder (keeps its files);
-  `--overwrite` replaces files there, so use it only when the user asks to refresh an export.
+  page and children (depth 0-5) into a new or empty folder: `<title>.md` + `attachments/` per page, a subfolder
+  per child. `--into-existing` keeps files in a non-empty folder; `--overwrite` replaces them (only on request).
 - `export-space --space KEY --target-dir ./docs/space`: all pages of a space (key or link), same layout, `--max-pages` 1000.
 
 Write (changes Confluence):
