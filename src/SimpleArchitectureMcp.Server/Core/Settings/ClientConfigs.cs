@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using SimpleArchitectureMcp.Server.Core.Skills;
 
 namespace SimpleArchitectureMcp.Server.Core.Settings;
 
@@ -34,7 +35,8 @@ public sealed record ClientContext(string ServerName, string McpUrl, string Comm
         };
 
         // Native AOT / apphost: the process is the server. `dotnet simple-architecture-mcp.dll` (dev builds): pass the dll along.
-        var command = Environment.ProcessPath ?? serverName;
+        // A Homebrew install gets its version-independent path, so the config survives 'brew upgrade'.
+        var command = Environment.ProcessPath is { } exe ? StableExecutablePath.For(exe) : serverName;
         IReadOnlyList<string> args = [];
         if (string.Equals(System.IO.Path.GetFileNameWithoutExtension(command), "dotnet", StringComparison.OrdinalIgnoreCase))
         {

@@ -51,6 +51,17 @@ When you only use the Skills (no MCP client), start the program to configure it 
 
 Settings are stored per user in `%APPDATA%\simple-architecture-mcp\settings.json` (Windows) or `~/.config/simple-architecture-mcp/settings.json` (Linux/macOS), readable only by you on Linux/macOS. Environment variables and `appsettings.json` work too; environment variables win over the settings page.
 
+### Homebrew (macOS, Linux)
+
+```bash
+brew tap dapplo/tap
+brew install simple-architecture-mcp
+simple-architecture-mcp                        # starts the server and opens the settings page
+brew services start simple-architecture-mcp    # or keep it running in the background
+```
+
+The skill programs come the same way: `brew install simple-architecture-jira` (or `-confluence`, `-github`, `-archi`, `-migration`), then continue with `install` as described in [docs/skills.md](docs/skills.md#one-program-per-system-recommended); an installed skill keeps its own copy of the program, so run `install` again after `brew upgrade`. The server's MCP client configs and `skill install` point at Homebrew's version-independent path (`$(brew --prefix)/opt/…`), so they keep working after an upgrade.
+
 ### Convert & download
 
 Each configured tab also has a **Convert & download** box for doing things by hand, without an agent (these are not MCP tools, so they cost no tokens):
@@ -382,7 +393,7 @@ Native AOT cannot cross-compile between operating systems, so publish each RID o
 dotnet publish src/SimpleArchitectureMcp.Server -c Release -r win-x64 -o artifacts/publish/win-x64 -p:PublishAot=false
 ```
 
-CI (`.github/workflows/build.yml`) builds, tests, publishes and smoke-tests the AOT binary (HTTP, stdio and the `skill` command line) on `linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64` and `osx-x64`. It also publishes, installs and smoke-tests the five skill programs. Each run uploads `simple-architecture-mcp-<rid>.tar.gz` / `.zip` and `simple-architecture-<system>-<rid>.tar.gz` / `.zip` as artifacts, plus `simple-architecture-mcp-skills.zip` (all Agent Skills). Every push to `main` also publishes them as an automatic GitHub **pre-release** (`v0.1.<run>-preview`). Pushing a `v*` tag publishes a regular release.
+CI (`.github/workflows/build.yml`) builds, tests, publishes and smoke-tests the AOT binary (HTTP, stdio and the `skill` command line) on `linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64` and `osx-x64`. It also publishes, installs and smoke-tests the five skill programs. Each run uploads `simple-architecture-mcp-<rid>.tar.gz` / `.zip` and `simple-architecture-<system>-<rid>.tar.gz` / `.zip` as artifacts, plus `simple-architecture-mcp-skills.zip` (all Agent Skills). Every push to `main` also publishes them as an automatic GitHub **pre-release** (`v0.1.<run>-preview`). Pushing a `v*` tag publishes a regular release. After each release, `.github/workflows/homebrew.yml` writes the Homebrew formulae for it (`.github/homebrew/formulae.sh`), installs and tests them, and pushes them to [dapplo/homebrew-tap](https://github.com/dapplo/homebrew-tap); that needs a `HOMEBREW_TAP_TOKEN` secret with write access to the tap. Run it by hand (**Actions → homebrew → Run workflow**) to publish the formulae of an earlier release.
 
 Run the binary directly:
 
