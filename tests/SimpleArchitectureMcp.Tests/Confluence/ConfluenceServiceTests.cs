@@ -146,6 +146,28 @@ public class ConfluenceServiceTests
         Assert.Equal(["7", "98765", "98319"], api.PageIds);
     }
 
+    [Fact]
+    public async Task A_title_link_is_looked_up_by_space_and_title()
+    {
+        var api = new FakeAdapter { Hits = [new("43", "Release Notes", "DOC", null, null)] };
+
+        await new ConfluenceService(api).GetPageAsync("https://wiki.example.com/pages/viewpage.action?spaceKey=DOC&title=Release+Notes", null, Ct);
+
+        Assert.Equal("type = page AND space = \"DOC\" AND title = \"Release Notes\"", Assert.Single(api.Queries));
+        Assert.Equal("43", Assert.Single(api.PageIds));
+    }
+
+    [Theory]
+    [InlineData("DOC", "DOC")]
+    [InlineData("https://wiki.example.com/display/DOC", "DOC")]
+    [InlineData("https://wiki.example.com/display/DOC/Some+Page", "DOC")]
+    [InlineData("https://acme.atlassian.net/wiki/spaces/DOC/overview", "DOC")]
+    [InlineData("https://acme.atlassian.net/wiki/spaces/~me/pages/123/Title", "~me")]
+    [InlineData("https://wiki.example.com/pages/viewpage.action?spaceKey=DOC&title=X", "DOC")]
+    [InlineData("https://wiki.example.com/spaces/viewspace.action?key=DOC", "DOC")]
+    public void Space_key_from_a_key_or_link(string reference, string key) =>
+        Assert.Equal(key, ConfluenceService.ParseSpaceKey(reference));
+
     [Theory]
     [InlineData("https://wiki.example.com/display/DOC/Missing+Page")]
     [InlineData("https://wiki.example.com/display/D%22OC/Page")]

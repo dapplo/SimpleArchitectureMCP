@@ -1,5 +1,6 @@
 using System.Text;
 using SimpleArchitectureMcp.Server.Core.Security;
+using SimpleArchitectureMcp.Server.Core.Tools;
 
 namespace SimpleArchitectureMcp.Server.Modules.Confluence;
 
@@ -38,11 +39,14 @@ public sealed partial class ConfluenceService
     /// <param name="intoExisting">Allow a target folder that already has files; they are never replaced.</param>
     /// <param name="overwrite">Allow a non-empty target and replace files the export writes again (e.g. a refresh).</param>
     public async Task<string> ExportTreeAsync(string pageId, string? targetDir, int depth, int maxPages, bool attachments, bool intoExisting, CancellationToken ct) =>
-        await ExportTreeAsync(pageId, targetDir, depth, maxPages, attachments, intoExisting, overwrite: false, ct).ConfigureAwait(false);
+        await ExportTreeAsync(pageId, targetDir, depth, maxPages, attachments, intoExisting, overwrite: false, progress: null, ct).ConfigureAwait(false);
 
-    public async Task<string> ExportTreeAsync(string pageId, string? targetDir, int depth, int maxPages, bool attachments, bool intoExisting, bool overwrite, CancellationToken ct)
+    public async Task<string> ExportTreeAsync(string pageId, string? targetDir, int depth, int maxPages, bool attachments, bool intoExisting, bool overwrite, CancellationToken ct) =>
+        await ExportTreeAsync(pageId, targetDir, depth, maxPages, attachments, intoExisting, overwrite, progress: null, ct).ConfigureAwait(false);
+
+    public async Task<string> ExportTreeAsync(string pageId, string? targetDir, int depth, int maxPages, bool attachments, bool intoExisting, bool overwrite,
+        IProgress<WorkProgress>? progress, CancellationToken ct)
     {
-        var id = await ResolvePageIdAsync(pageId, ct).ConfigureAwait(false);
         if (depth is < 0 or > MaxTreeDepth)
         {
             throw new ArgumentException($"depth must be 0 (the page alone) to {MaxTreeDepth}.");
@@ -55,8 +59,21 @@ public sealed partial class ConfluenceService
 
         // Before any request: a refused folder costs nothing.
         var target = LocalTargetFolder.Validate(targetDir, intoExisting || overwrite);
+        var id = await ResolvePageIdAsync(pageId, ct).ConfigureAwait(false);
+        var root = await Api.GetPageAsync(id, includeBody: false, ct).ConfigureAwait(false);
+        var (nodes, truncated) = await PlanTreeAsync([new TreeNode(root.Id, string.Empty, LocalSavePath.FileName(root.Title, ".md"), 0)],
+            depth, maxPages, progress, ct).ConfigureAwait(false);
+        var counts = await WriteTreeAsync(target, nodes, attachments, overwrite, progress, ct).ConfigureAwait(false);
+        return Summary(counts, $" (depth {depth})", target.Path, attachments,
+            truncated ? $"limit reached (max_pages={maxPages}, or over {MaxChildrenLimit} children), some pages may be left out" : null);
+    }
 
-        var (nodes, truncated) = await PlanTreeAsync(id, depth, maxPages, ct).ConfigureAwait(false);
+    private sealed record TreeCounts(int Pages, int Files, int Missing, int Failed);
+
+    /// <summary>Writes the planned pages; every path was checked by <see cref="EnsureNothingExists"/> unless overwriting.</summary>
+    private async Task<TreeCounts> WriteTreeAsync(LocalTargetFolder.Target target, List<TreeNode> nodes, bool attachments, bool overwrite,
+        IProgress<WorkProgress>? progress, CancellationToken ct)
+    {
         if (!overwrite)
         {
             EnsureNothingExists(target, nodes);
@@ -64,8 +81,9 @@ public sealed partial class ConfluenceService
 
         int pages = 0, files = 0, missing = 0, failed = 0;
         long budget = MaxTreeBytes;
-        foreach (var node in nodes)
+        for (var i = 0; i < nodes.Count; i++)
         {
+            var node = nodes[i];
             ConfluencePage page;
             try
             {
@@ -77,6 +95,7 @@ public sealed partial class ConfluenceService
                 continue;
             }
 
+            progress?.Report(new WorkProgress(i + 1, nodes.Count, page.Title));
             var export = await ExportMarkdownAsync(page, attachments, ct, budget).ConfigureAwait(false);
             var folder = Path.Combine(target.Path, node.Folder);
             await using (var stream = LocalTargetFolder.Create(target, Path.Combine(folder, node.FileName), overwrite))
@@ -97,24 +116,29 @@ public sealed partial class ConfluenceService
             missing += export.Missing;
         }
 
-        var sb = new StringBuilder($"Exported {pages} page{(pages == 1 ? "" : "s")} (depth {depth}) to {target.Path}");
+        return new TreeCounts(pages, files, missing, failed);
+    }
+
+    private static string Summary(TreeCounts c, string scope, string targetPath, bool attachments, string? truncatedNote)
+    {
+        var sb = new StringBuilder($"Exported {c.Pages} page{(c.Pages == 1 ? "" : "s")}{scope} to {targetPath}");
         if (attachments)
         {
-            sb.Append($", {files} attachment{(files == 1 ? "" : "s")}");
-            if (missing > 0)
+            sb.Append($", {c.Files} attachment{(c.Files == 1 ? "" : "s")}");
+            if (c.Missing > 0)
             {
-                sb.Append($", {missing} not included");
+                sb.Append($", {c.Missing} not included");
             }
         }
 
-        if (failed > 0)
+        if (c.Failed > 0)
         {
-            sb.Append($", {failed} page{(failed == 1 ? "" : "s")} not readable");
+            sb.Append($", {c.Failed} page{(c.Failed == 1 ? "" : "s")} not readable");
         }
 
-        if (truncated)
+        if (truncatedNote is not null)
         {
-            sb.Append($"; limit reached (max_pages={maxPages}, or over {MaxChildrenLimit} children), some pages may be left out");
+            sb.Append("; ").Append(truncatedNote);
         }
 
         return sb.Append('.').ToString();
@@ -124,10 +148,10 @@ public sealed partial class ConfluenceService
     /// The pages to export, breadth first (so a page limit keeps the upper levels), with their folders and file names.
     /// Sibling names are unique (case-insensitive) and never <c>attachments</c> or the parent's own file.
     /// </summary>
-    private async Task<(List<TreeNode> Nodes, bool Truncated)> PlanTreeAsync(string id, int depth, int maxPages, CancellationToken ct)
+    private async Task<(List<TreeNode> Nodes, bool Truncated)> PlanTreeAsync(List<TreeNode> roots, int depth, int maxPages,
+        IProgress<WorkProgress>? progress, CancellationToken ct)
     {
-        var root = await Api.GetPageAsync(id, includeBody: false, ct).ConfigureAwait(false);
-        var nodes = new List<TreeNode> { new(root.Id, string.Empty, LocalSavePath.FileName(root.Title, ".md"), 0) };
+        var nodes = new List<TreeNode>(roots);
         var truncated = false;
         for (var i = 0; i < nodes.Count; i++)
         {
@@ -163,6 +187,7 @@ public sealed partial class ConfluenceService
             }
 
             truncated |= children.Count >= MaxChildrenLimit;
+            progress?.Report(new WorkProgress(0, nodes.Count, $"listing pages: {nodes.Count} found"));
         }
 
         return (nodes, truncated);
@@ -194,7 +219,7 @@ public sealed partial class ConfluenceService
         var taken = new List<string>();
         foreach (var node in nodes)
         {
-            var paths = node.Level == 0
+            var paths = node.Folder.Length == 0
                 ? [Path.Combine(target.Path, node.FileName), Path.Combine(target.Path, AttachmentFolder)]
                 : new[] { Path.Combine(target.Path, node.Folder) };
             taken.AddRange(paths.Where(p => File.Exists(p) || Directory.Exists(p)));

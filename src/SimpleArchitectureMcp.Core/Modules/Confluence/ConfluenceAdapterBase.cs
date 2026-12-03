@@ -65,6 +65,8 @@ public abstract partial class ConfluenceAdapterBase(IHttpClientFactory httpClien
 
     public abstract Task UpdatePageAsync(string pageId, string title, string storageBody, int newVersion, string? versionMessage, CancellationToken ct);
 
+    public abstract Task<ConfluenceSpaceRoots> GetSpaceRootsAsync(string spaceKey, int limit, CancellationToken ct);
+
     /// <summary>v1 <c>POST contentbody/convert/view</c>, available to every user on Cloud and Data Center.</summary>
     public async Task<string> RenderStorageAsync(string storage, CancellationToken ct)
     {

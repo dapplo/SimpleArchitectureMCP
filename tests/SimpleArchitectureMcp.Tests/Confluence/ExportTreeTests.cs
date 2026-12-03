@@ -51,6 +51,14 @@ public class ExportTreeTests
         public Task<byte[]> DownloadAttachmentAsync(ConfluenceAttachmentFile attachment, long maxBytes, CancellationToken ct) =>
             Task.FromResult(new byte[] { 1, 2, 3 });
 
+        /// <summary>Top-level pages of the space "DOC"; page 1 is its home page.</summary>
+        public List<string> SpaceRoots { get; } = ["1"];
+
+        public Task<ConfluenceSpaceRoots> GetSpaceRootsAsync(string spaceKey, int limit, CancellationToken ct) =>
+            spaceKey == "DOC"
+                ? Task.FromResult(new ConfluenceSpaceRoots("DOC", "Documentation", "1", SpaceRoots.Select(id => new ConfluencePageRef(id, Pages[id].Title)).ToList()))
+                : throw new ConfluenceApiException(HttpStatusCode.NotFound, $"Space '{spaceKey}' not found.");
+
         public Task<IReadOnlyList<ConfluenceSearchHit>> SearchAsync(string cql, int limit, CancellationToken ct) => throw new NotSupportedException();
         public Task<ConfluencePageRef> CreatePageAsync(string spaceKey, string? parentId, string title, string storageBody, CancellationToken ct) => throw new NotSupportedException();
         public Task UpdatePageAsync(string pageId, string title, string storageBody, int newVersion, string? versionMessage, CancellationToken ct) => throw new NotSupportedException();
@@ -274,4 +282,69 @@ public class ExportTreeTests
     [InlineData("../../etc/passwd", "", "_.._etc_passwd")]
     public void Titles_become_safe_file_names(string title, string extension, string expected) =>
         Assert.Equal(expected, LocalSavePath.FileName(title, extension));
+
+    [Fact]
+    public async Task A_space_with_one_top_level_page_is_exported_like_its_tree()
+    {
+        var dir = NewTarget();
+        var api = new TreeAdapter();
+
+        var result = await new ConfluenceService(api).ExportSpaceAsync("https://wiki.example.com/display/DOC", dir, 1000, attachments: false,
+            intoExisting: false, overwrite: false, progress: null, Ct);
+
+        Assert.StartsWith("Exported 6 pages of space DOC (Documentation) to ", result, StringComparison.Ordinal);
+        Assert.Contains("Root.md", Listing(dir));
+        Assert.Contains("Child_ A_B/Grandchild/Great-grandchild/Great-grandchild.md", Listing(dir));   // no depth limit
+    }
+
+    [Fact]
+    public async Task Several_top_level_pages_get_a_folder_each_home_page_first()
+    {
+        var dir = NewTarget();
+        var api = new TreeAdapter();
+        api.Pages["7"] = ("Orphan", []);
+        api.SpaceRoots.Insert(0, "7");
+        var progress = new List<Server.Core.Tools.WorkProgress>();
+
+        var result = await new ConfluenceService(api).ExportSpaceAsync("DOC", dir, 1000, attachments: false, intoExisting: false, overwrite: false,
+            new SyncProgress(progress.Add), Ct);
+
+        Assert.StartsWith("Exported 7 pages", result, StringComparison.Ordinal);
+        var listing = Listing(dir);
+        Assert.Contains("Root/Root.md", listing);
+        Assert.Contains("Orphan/Orphan.md", listing);
+        Assert.Equal("1", api.BodyFetches[0]);   // the home page first
+        var written = progress.Where(p => p.Done > 0).ToList();
+        Assert.Equal(Enumerable.Range(1, 7), written.Select(p => p.Done));
+        Assert.All(written, p => Assert.Equal(7, p.Total));
+    }
+
+    [Theory]
+    [InlineData("https://wiki.example.com/display/DOC")]
+    [InlineData("https://acme.atlassian.net/wiki/spaces/DOC/overview")]
+    [InlineData("https://wiki.example.com/spaces/viewspace.action?key=DOC")]
+    public async Task A_space_link_means_its_home_page(string link)
+    {
+        var dir = NewTarget();
+        var api = new TreeAdapter();
+
+        await new ConfluenceService(api).ExportTreeAsync(link, dir, depth: 0, maxPages: 1, attachments: false, intoExisting: false, Ct);
+
+        Assert.Equal(["1"], api.BodyFetches);
+    }
+
+    [Fact]
+    public async Task An_unknown_space_is_an_error_before_anything_is_written()
+    {
+        var dir = NewTarget();
+
+        await Assert.ThrowsAsync<ConfluenceApiException>(() => new ConfluenceService(new TreeAdapter()).ExportSpaceAsync("NOPE", dir, 10, false, false, false, null, Ct));
+        Assert.False(Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any());
+    }
+
+    /// <summary>Reports synchronously (Progress&lt;T&gt; posts to the thread pool).</summary>
+    private sealed class SyncProgress(Action<Server.Core.Tools.WorkProgress> report) : IProgress<Server.Core.Tools.WorkProgress>
+    {
+        public void Report(Server.Core.Tools.WorkProgress value) => report(value);
+    }
 }

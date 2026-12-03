@@ -256,6 +256,20 @@ public sealed partial class ConfluenceService
     };
 
     /// <summary>A page id, or the id from a pasted page URL (…/pages/123/…, …?pageId=123); the configured host is always used.</summary>
+    internal static bool TryValidateId(string? id, out string pageId)
+    {
+        try
+        {
+            pageId = ValidateId(id);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            pageId = string.Empty;
+            return false;
+        }
+    }
+
     internal static string ValidateId(string? id)
     {
         var trimmed = id?.Trim() ?? string.Empty;
@@ -272,7 +286,7 @@ public sealed partial class ConfluenceService
 
         var tiny = TinyLink().Match(trimmed);
         return tiny.Success && TinyLinkPageId(tiny.Groups[1].Value) is { } fromTiny ? fromTiny
-            : throw new ArgumentException($"Invalid page id '{id}'. Expected a numeric id or a page URL (…/pages/123…, …?pageId=123, a …/x/AbC short link or …/display/SPACE/Title).");
+            : throw new ArgumentException($"Invalid page id '{id}'. Expected a numeric id or a page URL (…/pages/123…, …?pageId=123, a …/x/AbC short link, …/display/SPACE/Title, …?spaceKey=SPACE&title=Title, or a space link for its home page).");
     }
 
     /// <summary>
@@ -294,39 +308,6 @@ public sealed partial class ConfluenceService
         var value = System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(id);
         return value > 0 ? value.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
     }
-
-    /// <summary>
-    /// <see cref="ValidateId"/>, plus <c>…/display/SPACE/Page+Title</c> URLs, which carry no id: those are looked up by space
-    /// and title on the configured Confluence (one search request).
-    /// </summary>
-    internal async Task<string> ResolvePageIdAsync(string? reference, CancellationToken ct)
-    {
-        var text = reference?.Trim() ?? string.Empty;
-        if (DisplayUrl().Match(text) is not { Success: true } m || PageIdInUrl().IsMatch(text))
-        {
-            return ValidateId(reference);
-        }
-
-        var space = Uri.UnescapeDataString(m.Groups[1].Value);
-        if (!ConfluenceCql.IsSpaceKey(space))
-        {
-            throw new ArgumentException($"Invalid space key '{space}' in '{reference}'.");
-        }
-
-        var title = Uri.UnescapeDataString(m.Groups[2].Value.Replace('+', ' ')).Trim();
-        var cql = $"type = page AND space = \"{CqlString(space)}\" AND title = \"{CqlString(title)}\"";
-        var hits = await Api.SearchAsync(cql, 5, ct).ConfigureAwait(false);
-        var hit = hits.FirstOrDefault(h => string.Equals(h.Title, title, StringComparison.Ordinal))
-                  ?? hits.FirstOrDefault(h => string.Equals(h.Title, title, StringComparison.OrdinalIgnoreCase))
-                  ?? (hits.Count == 1 ? hits[0] : null);
-        return hit?.Id ?? throw new ArgumentException($"No page '{title}' found in space {space} for '{reference}'.");
-    }
-
-    private static string CqlString(string s) => s.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
-
-    // /display/<space key>/<title>; blog posts (/display/KEY/2024/01/31/Title) have more segments and aren't matched.
-    [GeneratedRegex(@"/display/(~?[A-Za-z0-9_.%-]+)/([^/?#]+)/?(?:[?#]|$)")]
-    private static partial Regex DisplayUrl();
 
     [GeneratedRegex(@"/x/([A-Za-z0-9_-]{1,12})(?:[/?#]|$)")]
     private static partial Regex TinyLink();

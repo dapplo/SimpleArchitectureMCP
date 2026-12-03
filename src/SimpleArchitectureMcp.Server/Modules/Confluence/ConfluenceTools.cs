@@ -6,7 +6,7 @@ using ModelContextProtocol.Server;
 namespace SimpleArchitectureMcp.Server.Modules.Confluence;
 
 /// <summary>
-/// The nine Confluence tools. Descriptions are intentionally terse: every word here is paid for in every prompt.
+/// The Confluence tools. Descriptions are intentionally terse: every word here is paid for in every prompt.
 /// </summary>
 [McpServerToolType]
 public sealed class ConfluenceTools(ConfluenceService confluence)
@@ -50,8 +50,28 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
         bool attachments = true,
         [Description("Allow a non-empty target_dir (existing files are kept)")] bool into_existing = false,
         [Description("Replace existing files (only inside target_dir)")] bool overwrite = false,
+        IProgress<ProgressNotificationValue>? progress = null,
         CancellationToken cancellationToken = default) =>
-        ToolErrors.RunAsync("confluence_export_tree", Service, () => confluence.ExportTreeAsync(page_id, target_dir, depth, max_pages, attachments, into_existing, overwrite, cancellationToken), cancellationToken);
+        ToolErrors.RunAsync("confluence_export_tree", Service,
+            () => confluence.ExportTreeAsync(page_id, target_dir, depth, max_pages, attachments, into_existing, overwrite, Notifications(progress), cancellationToken), cancellationToken);
+
+    [McpServerTool(Name = "confluence_export_space", Destructive = false)]
+    [Description("Save all pages of a space into a local folder, as confluence_export_tree does. Returns one line.")]
+    public Task<string> ExportSpace(
+        [Description("Key or link")] string space,
+        [Description("Folder, new or empty")] string target_dir,
+        [Description("Max 5000")] int max_pages = ConfluenceService.DefaultSpacePages,
+        bool attachments = true,
+        [Description("Allow a non-empty target_dir (existing files are kept)")] bool into_existing = false,
+        [Description("Replace existing files (only inside target_dir)")] bool overwrite = false,
+        IProgress<ProgressNotificationValue>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        ToolErrors.RunAsync("confluence_export_space", Service,
+            () => confluence.ExportSpaceAsync(space, target_dir, max_pages, attachments, into_existing, overwrite, Notifications(progress), cancellationToken), cancellationToken);
+
+    /// <summary>MCP progress notifications, sent only when the client asked for them (a progress token in the call).</summary>
+    private static Progress<WorkProgress>? Notifications(IProgress<ProgressNotificationValue>? progress) =>
+        progress is null ? null : new(p => progress.Report(new ProgressNotificationValue { Progress = p.Done, Total = p.Total, Message = p.Message }));
 
     [McpServerTool(Name = "confluence_get_page_children", ReadOnly = true, Idempotent = true)]
     [Description("List child pages as id | title.")]

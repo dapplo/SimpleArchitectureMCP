@@ -19,12 +19,23 @@ public class ConfluenceModuleTests
     }
 
     [Fact]
-    public void Registers_nine_prefixed_tools()
+    public void Registers_ten_prefixed_tools()
     {
         var (sp, _, _) = Build([]);
         var names = sp.GetServices<McpServerTool>().Select(t => t.ProtocolTool.Name).Order().ToArray();
-        Assert.Equal(["confluence_add_drawio", "confluence_append_to_page", "confluence_create_page", "confluence_export_page", "confluence_export_tree", "confluence_get_page", "confluence_get_page_children",
-            "confluence_search", "confluence_update_page"], names);
+        Assert.Equal(["confluence_add_drawio", "confluence_append_to_page", "confluence_create_page", "confluence_export_page", "confluence_export_space", "confluence_export_tree",
+            "confluence_get_page", "confluence_get_page_children", "confluence_search", "confluence_update_page"], names);
+    }
+
+    [Fact]
+    public void Progress_is_not_part_of_the_export_tool_schemas()
+    {
+        var (sp, _, _) = Build([]);
+        foreach (var name in new[] { "confluence_export_tree", "confluence_export_space" })
+        {
+            var schema = sp.GetServices<McpServerTool>().Single(t => t.ProtocolTool.Name == name).ProtocolTool.InputSchema.GetRawText();
+            Assert.DoesNotContain("progress", schema, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [Fact]

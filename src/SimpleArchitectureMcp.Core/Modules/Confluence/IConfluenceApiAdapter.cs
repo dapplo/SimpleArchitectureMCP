@@ -17,6 +17,10 @@ public interface IConfluenceApiAdapter
 
     Task UpdatePageAsync(string pageId, string title, string storageBody, int newVersion, string? versionMessage, CancellationToken ct);
 
+    /// <summary>A space's home page and its top-level pages (pages without a parent), at most <paramref name="limit"/>.</summary>
+    Task<ConfluenceSpaceRoots> GetSpaceRootsAsync(string spaceKey, int limit, CancellationToken ct) =>
+        throw new NotSupportedException("Spaces are not supported by this adapter.");
+
     /// <summary>Renders storage-format markup to view HTML (used to detect which macros/apps exist).</summary>
     Task<string> RenderStorageAsync(string storage, CancellationToken ct);
 
@@ -38,6 +42,10 @@ public sealed record ConfluenceAttachment(string Id, string Title, int Version);
 
 /// <param name="DownloadPath">Server-relative download link (<c>/download/attachments/…</c>) from the attachment listing.</param>
 public sealed record ConfluenceAttachmentFile(string Title, string? MediaType, long? FileSize, string DownloadPath);
+
+/// <param name="HomepageId">The space's home page, or null when it has none.</param>
+/// <param name="RootPages">Pages without a parent; the home page is usually one of them.</param>
+public sealed record ConfluenceSpaceRoots(string Key, string Name, string? HomepageId, IReadOnlyList<ConfluencePageRef> RootPages);
 
 public sealed record ConfluencePageRef(string Id, string Title, string? WebUrl = null);
 

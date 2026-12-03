@@ -155,7 +155,9 @@ tests/SimpleArchitectureMcp.Tests/         xUnit v3 tests, grouped by slice
 
 ## Confluence tools
 
-Every `page_id` (and `parent_id`) also takes a pasted page URL (`…/pages/123/…`, `…/pages/edit-v2/123`, `…?pageId=123`) a short link (`…/wiki/x/D4AB`, decoded locally) or a `…/display/SPACE/Page+Title` URL (looked up by space and title, one search request). Only the page is taken from the URL; requests always go to the configured Confluence.
+Every `page_id` (and `parent_id`) also takes a pasted page URL (`…/pages/123/…`, `…/pages/edit-v2/123`, `…?pageId=123`) a short link (`…/wiki/x/D4AB`, decoded locally), a title link (`…/display/SPACE/Page+Title`, `…/viewpage.action?spaceKey=SPACE&title=Title`; one search request) or a space link (`…/display/SPACE`, `…/spaces/SPACE/overview`: its home page). Only the page is taken from the URL; requests always go to the configured Confluence.
+
+The two exports report progress: MCP clients that ask for it (a progress token in the call) get progress notifications; the command line shows a status line only in a terminal, so an agent running it gets nothing but the result.
 
 | Tool | Inputs | Returns |
 | --- | --- | --- |
@@ -163,6 +165,7 @@ Every `page_id` (and `parent_id`) also takes a pasted page URL (`…/pages/123/�
 | `confluence_get_page` | `page_id`, `format` (`markdown` \| `storage`) | Front matter (`id`, `title`, `version`) + body |
 | `confluence_export_page` | `page_id`, `save_to` (`.md` file, `.zip` for Markdown plus all attachments, or folder), `format`, `overwrite` (false: a file that is not an earlier export is kept) | `Saved <id> '<title>' v<n> to <path> (<n> KB).`, plus `, <n> attachments` for a `.zip` (the body and the files stay out of the conversation). Files get the `toc` macro written out; `confluence_get_page` keeps its placeholder so the Markdown can be written back |
 | `confluence_export_tree` | `page_id`, `target_dir` (new or empty folder), `depth` (1; 0 = the page alone, max 5), `max_pages` (50, max 500), `attachments` (true), `into_existing` (false), `overwrite` (false) | `Exported <n> pages (depth <d>) to <dir>, <n> attachments.` The folder gets the unpacked zip layout: `<title>.md` and `attachments/` for the page, one subfolder per child page with the same layout. Refuses hidden, AppData, system and program folders (also behind links), and never writes outside the folder, also through links or `..`. A non-empty folder needs `into_existing=true`, which keeps every existing file (any name clash stops the export before anything is written), or `overwrite=true`, which replaces the files the export writes again |
+| `confluence_export_space` | `space` (key, or a link to the space or one of its pages), `target_dir`, `max_pages` (1000, max 5000), `attachments` (true), `into_existing` (false), `overwrite` (false) | `Exported <n> pages of space <KEY> (<name>) to <dir>, <n> attachments.` Every page with all its descendants, in the `confluence_export_tree` layout: a space with one top-level page (usually the home page) puts it straight into the folder, otherwise each top-level page gets its own folder, home page first. Same folder guards as `confluence_export_tree`; 1 GB of attachments per export |
 | `confluence_get_page_children` | `page_id`, `limit` (25) | `id \| title` per child |
 | `confluence_create_page` | `space_key`, `title`, `body` (Markdown), `parent_id?` | `Created <id> \| <title> \| <url>` |
 | `confluence_update_page` | `page_id`, `body` (Markdown, or storage XHTML with `format=storage`), `title?`, `format`, `version_message?` | `Updated <id> to version <n>.` |

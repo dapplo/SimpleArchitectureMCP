@@ -56,6 +56,19 @@ public sealed class CloudConfluenceAdapter(IHttpClientFactory httpClientFactory,
             ConfluenceJsonContext.Default.V2UpdatePageRequest, ConfluenceJsonContext.Default.V2Page, ct).ConfigureAwait(false);
     }
 
+    public override async Task<ConfluenceSpaceRoots> GetSpaceRootsAsync(string spaceKey, int limit, CancellationToken ct)
+    {
+        var spaces = await GetAsync($"{V2}spaces?keys={Uri.EscapeDataString(spaceKey)}&limit=1",
+            ConfluenceJsonContext.Default.V2SpaceList, ct).ConfigureAwait(false);
+        var space = spaces.Results.FirstOrDefault(s => s.Id is not null)
+            ?? throw new ConfluenceApiException(HttpStatusCode.NotFound, $"Space '{spaceKey}' not found.");
+        _spaceIds[spaceKey] = space.Id!;
+        var roots = await GetAsync($"{V2}spaces/{space.Id}/pages?depth=root&status=current&limit={limit}",
+            ConfluenceJsonContext.Default.V2PageList, ct).ConfigureAwait(false);
+        return new ConfluenceSpaceRoots(space.Key ?? spaceKey, space.Name ?? spaceKey, space.HomepageId,
+            roots.Results.Where(r => r.Id is not null).Select(r => new ConfluencePageRef(r.Id!, r.Title ?? string.Empty)).ToList());
+    }
+
     /// <summary>v2 needs the numeric space id; resolve (and cache) it from the key.</summary>
     private async Task<string> ResolveSpaceIdAsync(string spaceKey, CancellationToken ct)
     {
