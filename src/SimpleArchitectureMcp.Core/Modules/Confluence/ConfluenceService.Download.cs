@@ -12,7 +12,7 @@ public sealed partial class ConfluenceService
 {
     public async Task<ConversionFile> DownloadPageAsync(string reference, CancellationToken ct)
     {
-        var page = await Api.GetPageAsync(ParsePageReference(reference), includeBody: true, ct).ConfigureAwait(false);
+        var page = await Api.GetPageAsync(await ResolvePageIdAsync(reference, ct).ConfigureAwait(false), includeBody: true, ct).ConfigureAwait(false);
         var export = await ExportMarkdownAsync(page, attachments: true, ct).ConfigureAwait(false);
         if (export.Files.Count == 0)
         {

@@ -42,7 +42,7 @@ public sealed partial class ConfluenceService
 
     public async Task<string> ExportTreeAsync(string pageId, string? targetDir, int depth, int maxPages, bool attachments, bool intoExisting, bool overwrite, CancellationToken ct)
     {
-        var id = ValidateId(pageId);
+        var id = await ResolvePageIdAsync(pageId, ct).ConfigureAwait(false);
         if (depth is < 0 or > MaxTreeDepth)
         {
             throw new ArgumentException($"depth must be 0 (the page alone) to {MaxTreeDepth}.");
