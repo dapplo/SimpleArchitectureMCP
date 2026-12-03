@@ -60,7 +60,7 @@ simple-architecture-mcp                        # starts the server and opens the
 brew services start simple-architecture-mcp    # or keep it running in the background
 ```
 
-The skill programs come the same way: `brew install simple-architecture-jira` (or `-confluence`, `-github`, `-archi`, `-migration`), then continue with `install` as described in [docs/skills.md](docs/skills.md#one-program-per-system-recommended); an installed skill keeps its own copy of the program, so run `install` again after `brew upgrade`. The server's MCP client configs and `skill install` point at Homebrew's version-independent path (`$(brew --prefix)/opt/…`), so they keep working after an upgrade.
+The skill programs come the same way: `brew install simple-architecture-jira` (or `-confluence`, `-github`, `-archi`, `-migration`), then `simple-architecture-jira config` in a terminal; it works from the `PATH` as is, or install it as a skill for your agent, see [docs/skills.md](docs/skills.md#one-program-per-system-recommended). An installed skill keeps its own copy of the program, so run `install` again after `brew upgrade`. The server's MCP client configs and `skill install` point at Homebrew's version-independent path (`$(brew --prefix)/opt/…`), so they keep working after an upgrade.
 
 ### Convert & download
 

@@ -28,13 +28,21 @@ public sealed class SingleSkillTests : IDisposable
 
     private string SkillDir => Path.Combine(_dir, "skills", "simple-architecture-jira");
 
+    private string UserDir => Path.Combine(_dir, "user-config");
+
+    private string UserFile => Path.Combine(UserDir, "jira.json");
+
     private FileCredentialStore Store => new(Path.Combine(_dir, "credentials.json"));
 
     /// <summary>Runs as simple-architecture-jira, installed in <see cref="SkillDir"/>, with a file credential store.</summary>
-    private async Task<(int Exit, string Stdout)> RunAsync(FakeHttp? http, params string[] args)
+    private Task<(int Exit, string Stdout)> RunAsync(FakeHttp? http, params string[] args) => RunAsync(http, installed: true, args);
+
+    /// <summary>Runs as simple-architecture-jira, installed in <see cref="SkillDir"/> or on its own (a Homebrew install).</summary>
+    private async Task<(int Exit, string Stdout)> RunAsync(FakeHttp? http, bool installed, params string[] args)
     {
         SkillCli.UseHost(SingleSkill.Create("jira", (s, c) => JiraModule.AddJiraServices(s, c), SkillCommands.ForJira.Commands));
-        SingleSkill.UseFolder(SkillDir);
+        SingleSkill.UseFolder(installed ? SkillDir : null);
+        SingleSkill.UseUserFolder(UserDir);
         CredentialStore.Use(Store);
         Directory.CreateDirectory(SkillDir);
         using var stdout = new MemoryStream();
@@ -58,6 +66,65 @@ public sealed class SingleSkillTests : IDisposable
         {
             Store.Write("simple-architecture-mcp/Jira/ApiToken", url.ToLowerInvariant(), token);
         }
+    }
+
+    private void ConfigureUser(string url)
+    {
+        Directory.CreateDirectory(UserDir);
+        File.WriteAllText(UserFile, $$"""{ "Jira": { "BaseUrl": "{{url}}" } }""");
+        Store.Write("simple-architecture-mcp/Jira/ApiToken", url.ToLowerInvariant(), Token);
+    }
+
+    [Fact]
+    public async Task Without_a_skill_folder_the_settings_come_from_the_users_config_folder()
+    {
+        ConfigureUser(Url);
+        var http = new FakeHttp(new Uri(Url + "/"));
+
+        var (exit, _) = await RunAsync(http, installed: false, "search", "--query", "project = OPS");
+        var (_, shown) = await RunAsync(null, installed: false, "config", "--show");
+
+        Assert.NotEqual(3, exit);
+        Assert.NotEmpty(http.Requests);
+        Assert.Contains($"settings: {UserFile}", shown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_installed_skill_without_its_own_config_uses_the_users_settings()
+    {
+        ConfigureUser(Url);
+        var http = new FakeHttp(new Uri(Url + "/"));
+
+        var (exit, _) = await RunAsync(http, "search", "--query", "x");
+
+        Assert.NotEqual(3, exit);
+        Assert.NotEmpty(http.Requests);
+    }
+
+    [Fact]
+    public async Task An_installed_skills_own_config_wins_over_the_users_settings()
+    {
+        ConfigureUser("https://other.example.com");
+        Configure(Url, Token);
+        var http = new FakeHttp(new Uri(Url + "/"));
+
+        var (exit, shown) = await RunAsync(http, "config", "--show");
+
+        Assert.Equal(0, exit);
+        Assert.Contains($"Jira:BaseUrl = {Url}", shown, StringComparison.Ordinal);
+        Assert.Contains($"settings: {Path.Combine(SkillDir, SingleSkill.ConfigFileName)}", shown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Config_clear_without_a_skill_folder_removes_the_users_settings()
+    {
+        ConfigureUser(Url);
+
+        var (exit, _) = await RunAsync(null, installed: false, "config", "--clear");
+
+        Assert.Equal(0, exit);
+        Assert.False(File.Exists(UserFile));
+        Assert.Null(Store.Read("simple-architecture-mcp/Jira/ApiToken", Url));
     }
 
     [Fact]
