@@ -255,10 +255,18 @@ public sealed partial class ConfluenceService
         _ => throw new ArgumentException("format must be 'markdown' or 'storage'."),
     };
 
+    /// <summary>A page id, or the id from a pasted page URL (…/pages/123/…, …?pageId=123); the configured host is always used.</summary>
     internal static string ValidateId(string? id)
     {
         var trimmed = id?.Trim() ?? string.Empty;
-        return PageId().IsMatch(trimmed) ? trimmed : throw new ArgumentException($"Invalid page id '{id}'. Expected a numeric id.");
+        if (PageId().IsMatch(trimmed))
+        {
+            return trimmed;
+        }
+
+        var m = PageIdInUrl().Match(trimmed);
+        return m.Success ? m.Groups[1].Value
+            : throw new ArgumentException($"Invalid page id '{id}'. Expected a numeric id or a page URL with an id (…/pages/123… or …?pageId=123).");
     }
 
     [GeneratedRegex(@"^\d{1,20}$")]

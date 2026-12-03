@@ -155,6 +155,8 @@ tests/SimpleArchitectureMcp.Tests/         xUnit v3 tests, grouped by slice
 
 ## Confluence tools
 
+Every `page_id` (and `parent_id`) also takes a pasted page URL (`…/pages/123/…`, `…/pages/edit-v2/123`, `…?pageId=123`): only the id is used, always against the configured Confluence. Short links (`/wiki/x/…`) and `/display/SPACE/Title` URLs have no id; use the page id from **⋯ → Page information** instead.
+
 | Tool | Inputs | Returns |
 | --- | --- | --- |
 | `confluence_search` | `query` (CQL or plain text), `space_key?`, `limit` (10, max 25) | `id \| title \| space \| yyyy-MM-dd` + excerpt per hit |

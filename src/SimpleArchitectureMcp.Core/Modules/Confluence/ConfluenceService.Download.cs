@@ -25,15 +25,8 @@ public sealed partial class ConfluenceService
     }
 
     /// <summary>A page id, or a pasted page URL (…/pages/123/…, …?pageId=123).</summary>
-    internal static string ParsePageReference(string? reference)
-    {
-        var text = reference?.Trim() ?? string.Empty;
-        var m = PageIdInUrl().Match(text);
-        return m.Success ? m.Groups[1].Value
-            : PageId().IsMatch(text) ? text
-            : throw new ArgumentException($"'{reference}' is not a page id or a page URL with an id (…/pages/123… or …?pageId=123).");
-    }
+    internal static string ParsePageReference(string? reference) => ValidateId(reference);
 
-    [GeneratedRegex(@"(?:/pages/|[?&]pageId=)(\d{1,20})(?!\d)")]
+    [GeneratedRegex(@"(?:/pages/(?:edit-v2/|edit/)?|[?&]pageId=)(\d{1,20})(?!\d)")]
     private static partial Regex PageIdInUrl();
 }
