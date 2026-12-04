@@ -36,10 +36,12 @@ public static class GitHubModule
             Settings =
             [
                 new("ApiToken", "Personal access token", "secret", Required: true,
-                    Help: "Fine-grained: Issues read/write (and Metadata read). Classic: repo, or public_repo for public repositories."),
+                    Help: "Create one at https://github.com/settings/personal-access-tokens/new (Enterprise: https://your-server/settings/tokens). · Fine-grained: Issues read/write (and Metadata read). Classic: repo, or public_repo for public repositories."),
                 new("BaseUrl", "Enterprise URL", "url",
-                    Help: "Leave empty for github.com. GitHub Enterprise: https://github.example.com or https://SUBDOMAIN.ghe.com"),
-                new("DefaultRepo", "Default repository", "text", Help: "Optional owner/repo used when a tool call omits repo."),
+                    Help: "Leave empty for github.com. · GitHub Enterprise: https://github.example.com or https://SUBDOMAIN.ghe.com",
+                    Example: "https://github.example.com", Default: "github.com"),
+                new("DefaultRepo", "Default repository", "text", Help: "owner/repo used when a tool call names no repository.",
+                    Example: "octocat/hello-world"),
             ],
             Status = sp =>
             {

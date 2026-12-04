@@ -3,7 +3,7 @@ using SimpleArchitectureMcp.Server.Core.Modules;
 
 namespace SimpleArchitectureMcp.Server.Core.Settings;
 
-public sealed record SettingView(string Key, string Label, string Kind, bool Required, string? Help, IReadOnlyList<string>? Options, string? Value, bool HasValue);
+public sealed record SettingView(string Key, string Label, string Kind, bool Required, string? Help, IReadOnlyList<string>? Options, string? Value, bool HasValue, string? Example = null);
 
 public sealed record ConversionView(string Key, string Label, string Input, string? Placeholder, string? Accept);
 
@@ -246,7 +246,7 @@ public static class SettingsEndpoints
         {
             var value = config[$"{module.Section}:{s.Key}"];
             var secret = s.Kind == "secret";
-            return new SettingView(s.Key, s.Label, s.Kind, s.Required, s.Help, s.Options, secret ? null : value, !string.IsNullOrEmpty(value));
+            return new SettingView(s.Key, s.Label, s.Kind, s.Required, s.Help, s.Options, secret ? null : value, !string.IsNullOrEmpty(value), s.Example);
         }).ToList();
         var conversions = module.Conversions.Select(c => new ConversionView(c.Key, c.Label, c.Input, c.Placeholder, c.Accept)).ToList();
         return new ModuleView(module.Name, module.Title, status.Active, status.Message, settings, conversions);

@@ -46,6 +46,16 @@ public static class SingleSkill
     /// <summary>A person at a terminal: stdin isn't redirected (an agent pipes it).</summary>
     private static bool InTerminal => TerminalOverride.Value ?? !Console.IsInputRedirected;
 
+    private static readonly AsyncLocal<(TextReader Input, TextWriter Output)?> ConsoleOverride = new();
+
+    /// <summary>Tests: answer <c>config</c>'s questions from <paramref name="input"/> (tokens too, one per line).</summary>
+    internal static void UseConsole(TextReader? input, TextWriter? output) =>
+        ConsoleOverride.Value = input is null || output is null ? null : (input, output);
+
+    private static ConfigPrompt Prompt() => ConsoleOverride.Value is { } c
+        ? new ConfigPrompt(c.Input, c.Output, console: false)
+        : new ConfigPrompt(Console.In, Console.Error, console: true);
+
     private static readonly AsyncLocal<string?> ProgramOverride = new();
 
     /// <summary>Tests: the program <c>install</c> copies (in the current async flow).</summary>
@@ -220,44 +230,99 @@ public static class SingleSkill
 
         var file = ConfigFile();
         var root = File.Exists(file) && JsonNode.Parse(await File.ReadAllTextAsync(file, ct).ConfigureAwait(false)) is JsonObject existing ? existing : [];
+        var prompt = Prompt();
         var newSecrets = new List<(ModuleDescriptor Module, ModuleSetting Setting, string Value)>();
-        Console.Error.WriteLine($"Settings for {self} (Enter keeps the value in brackets). They are saved in {file}; tokens in {store.Name}.");
-        foreach (var module in modules)
+        var summary = new List<(string Title, List<(string Label, string Value)> Rows)>();
+        string? stopped = null;
+
+        // Ctrl+C can't interrupt a console read, so it ends the program here; nothing is written before the summary.
+        using (var stop = ConsoleOverride.Value is null
+                   ? ct.Register(() =>
+                   {
+                       prompt.Output.WriteLine();
+                       prompt.Output.WriteLine("Stopped. Nothing was saved.");
+                       Environment.Exit(CliExit.Cancelled);
+                   })
+                   : default)
         {
-            Console.Error.WriteLine();
-            Console.Error.WriteLine(module.Title);
-            if (root[module.Section] is not JsonObject section)
+            try
             {
-                root[module.Section] = section = [];
-            }
+                prompt.Intro(self, file, store.Name);
+                var index = 0;
+                foreach (var module in modules)
+                {
+                    prompt.Section(module.Title, ++index, modules.Count);
+                    if (root[module.Section] is not JsonObject section)
+                    {
+                        root[module.Section] = section = [];
+                    }
 
-            foreach (var setting in module.Settings.Where(s => s.Kind != "secret"))
-            {
-                var current = section[setting.Key]?.GetValue<string>() ?? config[$"{module.Section}:{setting.Key}"];
-                var value = Ask(setting, current);
-                if (string.IsNullOrWhiteSpace(value))
-                {
-                    section.Remove(setting.Key);
-                }
-                else
-                {
-                    section[setting.Key] = value.Trim();
-                }
-            }
+                    var rows = new List<(string, string)>();
+                    foreach (var setting in module.Settings.Where(s => s.Kind != "secret"))
+                    {
+                        var current = section[setting.Key]?.GetValue<string>() ?? config[$"{module.Section}:{setting.Key}"];
+                        var value = prompt.Ask(setting, current);
+                        if (string.IsNullOrWhiteSpace(value))
+                        {
+                            section.Remove(setting.Key);
+                        }
+                        else
+                        {
+                            section[setting.Key] = value.Trim();
+                        }
 
-            // Tokens are filed under the (possibly new) base URL: a token for another URL is never reused.
-            var updated = new ConfigurationManager();
-            updated.AddInMemoryCollection(section.Select(p => KeyValuePair.Create($"{module.Section}:{p.Key}", (string?)p.Value?.GetValue<string>())));
-            foreach (var setting in module.Settings.Where(s => s.Kind == "secret"))
-            {
-                var (service, account) = CredentialKey(module, setting, updated);
-                var saved = store.Read(service, account) is not null;
-                var value = AskSecret(setting, saved);
-                if (!string.IsNullOrEmpty(value))
+                        rows.Add((setting.Label, !string.IsNullOrWhiteSpace(value) ? value.Trim() : setting.Default is { } d ? $"{d} (default)" : "(not set)"));
+                    }
+
+                    // Tokens are filed under the (possibly new) base URL: a token for another URL is never reused.
+                    var updated = new ConfigurationManager();
+                    updated.AddInMemoryCollection(section.Select(p => KeyValuePair.Create($"{module.Section}:{p.Key}", (string?)p.Value?.GetValue<string>())));
+                    foreach (var setting in module.Settings.Where(s => s.Kind == "secret"))
+                    {
+                        var variable = $"{module.Section}__{setting.Key}";
+                        var (service, account) = CredentialKey(module, setting, updated);
+                        var saved = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(variable)) ? $"set by the environment variable {variable}"
+                            : store.Read(service, account) is not null ? $"saved in {store.Name}"
+                            : null;
+                        var value = prompt.AskSecret(setting, saved);
+                        if (!string.IsNullOrEmpty(value))
+                        {
+                            newSecrets.Add((module, setting, value));
+                        }
+
+                        rows.Add((setting.Label, value is not null ? $"new, goes to {store.Name}" : saved ?? "(not set)"));
+                    }
+
+                    summary.Add((module.Title, rows));
+                }
+
+                prompt.Output.WriteLine();
+                prompt.Output.WriteLine("== Summary ==");
+                var width = summary.SelectMany(m => m.Rows).Max(r => r.Label.Length);
+                foreach (var (title, rows) in summary)
                 {
-                    newSecrets.Add((module, setting, value));
+                    prompt.Output.WriteLine($"  {title}");
+                    foreach (var (label, value) in rows)
+                    {
+                        prompt.Output.WriteLine($"    {label.PadRight(width)}  {value}");
+                    }
+                }
+
+                prompt.Output.WriteLine();
+                if (!prompt.Confirm("Save these settings?"))
+                {
+                    stopped = "Nothing was saved.";
                 }
             }
+            catch (ConfigPrompt.StoppedException ex)
+            {
+                stopped = ex.Message;
+            }
+        }
+
+        if (stopped is not null)
+        {
+            return stopped;
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -269,8 +334,15 @@ public static class SingleSkill
             store.Write(service, account, value);
         }
 
+        prompt.Output.WriteLine("Saved. Testing the connection...");
+        var (report, ok) = await TestAsync(host, ct).ConfigureAwait(false);
         var text = new StringBuilder($"Saved {file}").Append(newSecrets.Count > 0 ? $"; token(s) in {store.Name}." : ".");
-        text.AppendLine().Append(await TestAsync(host, ct).ConfigureAwait(false));
+        text.AppendLine().Append(report);
+        if (!ok)
+        {
+            text.AppendLine().Append($"To change a value, run '{self} config' again; Enter keeps the others.");
+        }
+
         return text.ToString();
     }
 
@@ -282,7 +354,7 @@ public static class SingleSkill
     }
 
     /// <summary>Builds the services from the saved settings and runs each module's connection test.</summary>
-    private static async Task<string> TestAsync(SkillHost host, CancellationToken ct)
+    private static async Task<(string Report, bool Ok)> TestAsync(SkillHost host, CancellationToken ct)
     {
         var config = BuildConfiguration(host.AddModules, null);
         var services = new ServiceCollection();
@@ -291,12 +363,14 @@ public static class SingleSkill
         host.AddModules(services, config);
         await using var sp = services.BuildServiceProvider();
         var lines = new List<string>();
+        var ok = true;
         foreach (var module in sp.GetRequiredService<ModuleRegistry>().Modules)
         {
             var status = module.Status(sp);
             if (!status.Active)
             {
                 lines.Add($"{module.Title}: not configured ({status.Message}).");
+                ok = false;
                 continue;
             }
 
@@ -313,10 +387,11 @@ public static class SingleSkill
             catch (Exception ex) when (Tools.ErrorText.Describe(ex, module.Title, ct) is { } message)
             {
                 lines.Add($"{module.Title}: test failed: {message}");
+                ok = false;
             }
         }
 
-        return string.Join('\n', lines);
+        return (string.Join('\n', lines), ok);
     }
 
     private static string Show(IReadOnlyList<ModuleDescriptor> modules, IConfiguration config, CredentialStore store)
@@ -347,67 +422,6 @@ public static class SingleSkill
         }
 
         return text.ToString().TrimEnd();
-    }
-
-    private static string? Ask(ModuleSetting setting, string? current)
-    {
-        var options = setting.Options is { Count: > 0 } o ? $" ({string.Join('/', o)})" : string.Empty;
-        Console.Error.Write($"  {setting.Label}{options}{(setting.Required ? " *" : "")}{(string.IsNullOrEmpty(current) ? "" : $" [{current}]")}: ");
-        var line = Console.ReadLine()?.Trim();
-        if (string.IsNullOrEmpty(line))
-        {
-            return current;
-        }
-
-        if (line == "-")
-        {
-            return null;   // "-" clears an optional value
-        }
-
-        if (setting.Options is { Count: > 0 } choices && choices.FirstOrDefault(c => c.Equals(line, StringComparison.OrdinalIgnoreCase)) is not { } choice)
-        {
-            Console.Error.WriteLine($"    Pick one of {string.Join(", ", choices)}.");
-            return Ask(setting, current);
-        }
-        else if (setting.Options is { Count: > 0 } list)
-        {
-            return list.First(c => c.Equals(line, StringComparison.OrdinalIgnoreCase));
-        }
-
-        return line;
-    }
-
-    /// <summary>Reads a token without echoing it.</summary>
-    private static string? AskSecret(ModuleSetting setting, bool saved)
-    {
-        Console.Error.Write($"  {setting.Label}{(setting.Required ? " *" : "")}{(saved ? " [saved; Enter keeps it]" : "")}: ");
-        var value = new StringBuilder();
-        while (true)
-        {
-            var key = Console.ReadKey(intercept: true);
-            if (key.Key == ConsoleKey.Enter)
-            {
-                break;
-            }
-
-            if (key.Key == ConsoleKey.Backspace)
-            {
-                if (value.Length > 0)
-                {
-                    value.Length--;
-                }
-
-                continue;
-            }
-
-            if (!char.IsControl(key.KeyChar))
-            {
-                value.Append(key.KeyChar);
-            }
-        }
-
-        Console.Error.WriteLine(value.Length > 0 ? "(entered)" : string.Empty);
-        return value.Length > 0 ? value.ToString().Trim() : null;
     }
 
     // --- install ----------------------------------------------------------------------------------------------------

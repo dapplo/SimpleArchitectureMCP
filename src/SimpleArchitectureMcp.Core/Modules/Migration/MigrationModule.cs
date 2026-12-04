@@ -36,11 +36,12 @@ public static class MigrationModule
             Settings =
             [
                 new("UserMap", "User map", "text",
-                    Help: "Jira user = GitHub login, comma separated (e.g. jdoe=octocat, jane@acme.com=jane-gh). Unmapped users are named, never assigned or @mentioned."),
+                    Help: "Jira user = GitHub login, comma separated. Unmapped users are named, never assigned or @mentioned.",
+                    Example: "jdoe=octocat, jane@acme.com=jane-gh"),
                 new("Attachments", "Jira attachments on GitHub", "select", Options: ["Link", "Commit"],
-                    Help: "Link to the Jira file (needs a Jira login), or commit the files to a branch of the repository."),
-                new("AttachmentBranch", "Attachment branch", "text", Help: $"For Commit. Default {MigrationOptions.DefaultBranch}; created when missing."),
-                new("MapFile", "Migration record", "text", Help: $"Which issues were copied where. Default {defaultMap}"),
+                    Help: "Link to the Jira file (needs a Jira login), or commit the files to a branch of the repository.", Default: "Link"),
+                new("AttachmentBranch", "Attachment branch", "text", Help: "For Commit; created when missing.", Default: MigrationOptions.DefaultBranch),
+                new("MapFile", "Migration record", "text", Help: "Which issues were copied where.", Default: defaultMap),
             ],
             Status = sp =>
             {

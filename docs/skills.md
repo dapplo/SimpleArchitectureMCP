@@ -20,7 +20,7 @@ The agent runs the **compiled executable directly**; no script is needed. Each s
 Each system also has its own small program: `simple-architecture-jira`, `simple-architecture-confluence`, `simple-architecture-github`, `simple-architecture-archi` and `simple-architecture-migration` (8 to 11 MB each, no web server, no MCP, no port). Every user installs only the skill they need, for the system they use, with the token they created:
 
 1. Get the program for your system and OS: download it from the [releases](../../../releases) (`simple-architecture-jira-win-x64.zip`, `…-linux-x64.tar.gz`, …), or on macOS and Linux `brew install dapplo/tap/simple-architecture-jira`. A browser download on macOS or Windows asks before it runs: see ["Unidentified developer" warnings](../README.md#unidentified-developer-warnings-browser-downloads).
-2. Configure it yourself, **in a terminal**: `simple-architecture-jira config`. It asks for the URL, e-mail and token (the token isn't echoed), saves the settings and tests the connection. `config --show` shows what is set and where (tokens only as *set*), `config --clear` removes the settings and the token (like `config` itself, only in a terminal).
+2. Configure it yourself, **in a terminal**: `simple-architecture-jira config`. It explains each setting before asking for it, checks what you enter, shows a summary to confirm, saves the settings and tests the connection; see [What `config` asks](#what-config-asks). `config --show` shows what is set and where (tokens only as *set*), `config --clear` removes the settings and the token (like `config` itself, only in a terminal).
 3. Use it directly (`simple-architecture-jira search --query "…"`), or install the skill for your agent: `simple-architecture-jira install --client copilot` (your user folder), or `--client copilot --scope project --project-dir <repo>` (e.g. `<repo>/.github/skills`), or `--dir <skills folder>`. This creates one self-contained folder:
 
    ```
@@ -33,6 +33,52 @@ Each system also has its own small program: `simple-architecture-jira`, `simple-
 
    The downloaded file isn't needed afterwards. Installing again (a newer download) updates the program and `SKILL.md` and keeps `config.json`. With Homebrew, run `install` again after `brew upgrade`: the skill keeps its own copy of the program.
 4. Start a new agent session so it picks up the skill.
+
+### What `config` asks
+
+Each setting comes with what it is, an example or its default, and whether it's required. A few keys work everywhere:
+
+- **Enter** keeps the value in `[brackets]` (the saved value, or the default), so running `config` again only changes what you type.
+- **`-`** clears an optional value. A required value can't be left empty; `config` asks again.
+- A choice takes its name or its number (`2` for *Cloud*).
+- Web addresses must start with `https://` (or `http://`), e-mail addresses need an `@`; anything else is asked again with a hint.
+- Tokens stay hidden while you type or paste them; each character shows as `*`. Enter keeps a saved token.
+- **Ctrl+C** stops at any point, and nothing is saved until you answer *yes* to the summary.
+
+```
+== Jira ==
+
+  Base URL (required)
+    The address of your Jira site, as you open it in the browser.
+    Cloud: https://your-site.atlassian.net
+    Data Center: https://host/context-path
+    Example: https://acme.atlassian.net
+  > Base URL: https://acme.atlassian.net
+  …
+  API token (required)
+    Cloud: an API token, created at https://id.atlassian.com/manage-profile/security/api-tokens
+    Data Center: a personal access token (your profile picture > Profile > Personal Access Tokens).
+    The token stays hidden while you type or paste it (* per character).
+  > API token: ************************
+
+== Summary ==
+  Jira
+    Base URL    https://acme.atlassian.net
+    Email       jane.doe@acme.com
+    Deployment  Auto (default)
+    API token   new, goes to Windows Credential Manager
+
+Save these settings? [Y/n]:
+```
+
+| Program | Asks for |
+|---|---|
+| `simple-architecture-jira`, `-confluence` | **Base URL**; **Email** (Cloud only, the address you sign in with); Deployment (*Auto* detects Cloud from `*.atlassian.net`); **API token** (Cloud: [create one](https://id.atlassian.com/manage-profile/security/api-tokens); Data Center: a personal access token from your profile). Confluence also asks which diagram apps to use. |
+| `simple-architecture-github` | Enterprise URL (empty for github.com); default repository (`owner/repo`); **personal access token** ([create one](https://github.com/settings/personal-access-tokens/new): Issues read/write and Metadata read). |
+| `simple-architecture-archi` | **Archi executable** (full path of `Archi.exe`, the Linux launcher or `Archi.app`); renderer (*HtmlReport* or *jArchi*); output folder. |
+| `simple-architecture-migration` | The Jira and GitHub settings above, then the user map (`jdoe=octocat, …`), how attachments move (*Link* or *Commit*), the attachment branch and the migration record file. |
+
+After saving, `config` tests each connection. If a test fails it says why (wrong URL, token rejected, Archi not found); run `config` again and press Enter for everything that was right.
 
 **Where the settings go.** The URL, e-mail and other settings (never the token) are in a file per program in your user config folder, next to the server's `settings.json`: `~/.config/simple-architecture-mcp/jira.json` on Linux and macOS, `%APPDATA%\simple-architecture-mcp\jira.json` on Windows. The program on your `PATH` (Homebrew) or an extracted download uses that file, and so does every installed skill, so one `config` covers them all. An installed skill that should use other settings (another Jira for one repository) gets its own `config.json`: create it in the skill folder with `{}` and run `config` on its copy (`<skill folder>/bin/simple-architecture-jira config`). When that file exists, the skill uses it instead of the user file.
 
