@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration.Memory;
+using Spectre.Console;
 using SimpleArchitectureMcp.Server.Core.Modules;
 using SimpleArchitectureMcp.Server.Core.Security;
 using SimpleArchitectureMcp.Server.Core.Settings;
@@ -52,9 +53,35 @@ public static class SingleSkill
     internal static void UseConsole(TextReader? input, TextWriter? output) =>
         ConsoleOverride.Value = input is null || output is null ? null : (input, output);
 
-    private static ConfigPrompt Prompt() => ConsoleOverride.Value is { } c
-        ? new ConfigPrompt(c.Input, c.Output, console: false)
-        : new ConfigPrompt(Console.In, Console.Error, console: true);
+    private static readonly AsyncLocal<IAnsiConsole?> TerminalUiOverride = new();
+
+    /// <summary>Tests: show <c>config</c>'s terminal UI on this console (Spectre.Console.Testing).</summary>
+    internal static void UseTerminalUi(IAnsiConsole? console) => TerminalUiOverride.Value = console;
+
+    /// <summary>The terminal UI where the terminal can show it, else plain lines (<c>--plain</c>, tests, dumb terminals).</summary>
+    private static IConfigUi Prompt(bool plain)
+    {
+        if (TerminalUiOverride.Value is { } ui)
+        {
+            return new SpectreConfigPrompt(ui);
+        }
+
+        if (ConsoleOverride.Value is { } c)
+        {
+            return new ConfigPrompt(c.Input, c.Output, console: false);
+        }
+
+        if (!plain)
+        {
+            var console = SpectreConfigPrompt.CreateConsole();
+            if (SpectreConfigPrompt.Supported(console))
+            {
+                return new SpectreConfigPrompt(console);
+            }
+        }
+
+        return new ConfigPrompt(Console.In, Console.Error, console: true);
+    }
 
     private static readonly AsyncLocal<string?> ProgramOverride = new();
 
@@ -190,7 +217,8 @@ public static class SingleSkill
     private static CliCommand Config(string self) => new(SkillCli.Verb, "config", "", self,
         "The user sets URL, token and other settings (asks in the terminal, tests the connection). Not for agents.",
         [new("show", CliKind.Bool, "Only show the settings (tokens as set / not set); works without a terminal"),
-         new("clear", CliKind.Bool, "Remove the settings and the stored tokens (in a terminal)")],
+         new("clear", CliKind.Bool, "Remove the settings and the stored tokens (in a terminal)"),
+         new("plain", CliKind.Bool, "Ask line by line instead of the terminal UI (screen readers, simple terminals)")],
         (sp, a, ct) => ConfigAsync(self, sp, a, ct));
 
     private static async Task<string> ConfigAsync(string self, IServiceProvider sp, CliInvocation a, CancellationToken ct)
@@ -230,17 +258,17 @@ public static class SingleSkill
 
         var file = ConfigFile();
         var root = File.Exists(file) && JsonNode.Parse(await File.ReadAllTextAsync(file, ct).ConfigureAwait(false)) is JsonObject existing ? existing : [];
-        var prompt = Prompt();
+        var prompt = Prompt(a.Bool("plain"));
         var newSecrets = new List<(ModuleDescriptor Module, ModuleSetting Setting, string Value)>();
         var summary = new List<(string Title, List<(string Label, string Value)> Rows)>();
-        string? stopped = null;
+        var save = false;
 
-        // Ctrl+C can't interrupt a console read, so it ends the program here; nothing is written before the summary.
-        using (var stop = ConsoleOverride.Value is null
+        // The plain prompts read the console directly, which Ctrl+C can't interrupt, so it ends the program there;
+        // nothing is written before the summary. The terminal UI stops through the token.
+        using (var stop = ConsoleOverride.Value is null && TerminalUiOverride.Value is null && !prompt.ObservesCancellation
                    ? ct.Register(() =>
                    {
-                       prompt.Output.WriteLine();
-                       prompt.Output.WriteLine("Stopped. Nothing was saved.");
+                       prompt.Stopped();
                        Environment.Exit(CliExit.Cancelled);
                    })
                    : default)
@@ -261,7 +289,7 @@ public static class SingleSkill
                     foreach (var setting in module.Settings.Where(s => s.Kind != "secret"))
                     {
                         var current = section[setting.Key]?.GetValue<string>() ?? config[$"{module.Section}:{setting.Key}"];
-                        var value = prompt.Ask(setting, current);
+                        var value = await prompt.AskAsync(setting, current, ct).ConfigureAwait(false);
                         if (string.IsNullOrWhiteSpace(value))
                         {
                             section.Remove(setting.Key);
@@ -281,48 +309,38 @@ public static class SingleSkill
                     {
                         var variable = $"{module.Section}__{setting.Key}";
                         var (service, account) = CredentialKey(module, setting, updated);
-                        var saved = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(variable)) ? $"set by the environment variable {variable}"
-                            : store.Read(service, account) is not null ? $"saved in {store.Name}"
+                        var saved = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(variable)) ? $"Set by the environment variable {variable}"
+                            : store.Read(service, account) is not null ? $"Saved in {store.Name}"
                             : null;
-                        var value = prompt.AskSecret(setting, saved);
+                        var value = await prompt.AskSecretAsync(setting, saved, ct).ConfigureAwait(false);
                         if (!string.IsNullOrEmpty(value))
                         {
                             newSecrets.Add((module, setting, value));
                         }
 
-                        rows.Add((setting.Label, value is not null ? $"new, goes to {store.Name}" : saved ?? "(not set)"));
+                        rows.Add((setting.Label, value is not null ? $"new, goes to {store.Name}" : saved is null ? "(not set)" : char.ToLowerInvariant(saved[0]) + saved[1..]));
                     }
 
                     summary.Add((module.Title, rows));
                 }
 
-                prompt.Output.WriteLine();
-                prompt.Output.WriteLine("== Summary ==");
-                var width = summary.SelectMany(m => m.Rows).Max(r => r.Label.Length);
-                foreach (var (title, rows) in summary)
-                {
-                    prompt.Output.WriteLine($"  {title}");
-                    foreach (var (label, value) in rows)
-                    {
-                        prompt.Output.WriteLine($"    {label.PadRight(width)}  {value}");
-                    }
-                }
-
-                prompt.Output.WriteLine();
-                if (!prompt.Confirm("Save these settings?"))
-                {
-                    stopped = "Nothing was saved.";
-                }
+                prompt.Summary(summary);
+                save = await prompt.ConfirmAsync("Save these settings?", ct).ConfigureAwait(false);
             }
-            catch (ConfigPrompt.StoppedException ex)
+            catch (ConfigPrompt.StoppedException)
             {
-                stopped = ex.Message;
+                return "Stopped. Nothing was saved.";
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                prompt.Stopped();
+                throw;
             }
         }
 
-        if (stopped is not null)
+        if (!save)
         {
-            return stopped;
+            return "Nothing was saved.";
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -334,7 +352,7 @@ public static class SingleSkill
             store.Write(service, account, value);
         }
 
-        prompt.Output.WriteLine("Saved. Testing the connection...");
+        prompt.Note("Saved. Testing the connection...");
         var (report, ok) = await TestAsync(host, ct).ConfigureAwait(false);
         var text = new StringBuilder($"Saved {file}").Append(newSecrets.Count > 0 ? $"; token(s) in {store.Name}." : ".");
         text.AppendLine().Append(report);

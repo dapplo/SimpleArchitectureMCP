@@ -17,10 +17,10 @@ The agent runs the **compiled executable directly**; no script is needed. Each s
 
 ## One program per system (recommended)
 
-Each system also has its own small program: `simple-architecture-jira`, `simple-architecture-confluence`, `simple-architecture-github`, `simple-architecture-archi` and `simple-architecture-migration` (8 to 11 MB each, no web server, no MCP, no port). Every user installs only the skill they need, for the system they use, with the token they created:
+Each system also has its own small program: `simple-architecture-jira`, `simple-architecture-confluence`, `simple-architecture-github`, `simple-architecture-archi` and `simple-architecture-migration` (about 10 to 13 MB each, no web server, no MCP, no port). Every user installs only the skill they need, for the system they use, with the token they created:
 
 1. Get the program for your system and OS: download it from the [releases](../../../releases) (`simple-architecture-jira-win-x64.zip`, `…-linux-x64.tar.gz`, …), or on macOS and Linux `brew install dapplo/tap/simple-architecture-jira`. A browser download on macOS or Windows asks before it runs: see ["Unidentified developer" warnings](../README.md#unidentified-developer-warnings-browser-downloads).
-2. Configure it yourself, **in a terminal**: `simple-architecture-jira config`. It explains each setting before asking for it, checks what you enter, shows a summary to confirm, saves the settings and tests the connection; see [What `config` asks](#what-config-asks). `config --show` shows what is set and where (tokens only as *set*), `config --clear` removes the settings and the token (like `config` itself, only in a terminal).
+2. Configure it yourself, **in a terminal**: `simple-architecture-jira config`. It opens a small terminal UI that explains each setting, checks what you enter, shows a summary to confirm, saves the settings and tests the connection; see [What `config` asks](#what-config-asks). `config --show` shows what is set and where (tokens only as *set*), `config --clear` removes the settings and the token (like `config` itself, only in a terminal).
 3. Use it directly (`simple-architecture-jira search --query "…"`), or install the skill for your agent: `simple-architecture-jira install --client copilot` (your user folder), or `--client copilot --scope project --project-dir <repo>` (e.g. `<repo>/.github/skills`), or `--dir <skills folder>`. This creates one self-contained folder:
 
    ```
@@ -36,40 +36,50 @@ Each system also has its own small program: `simple-architecture-jira`, `simple-
 
 ### What `config` asks
 
-Each setting comes with what it is, an example or its default, and whether it's required. A few keys work everywhere:
+`config` opens a small terminal UI (on stderr). Each setting comes with what it is, an example or its default, whether it's required, and for tokens the page where you create one (clickable in terminals that support links).
 
-- **Enter** keeps the value in `[brackets]` (the saved value, or the default), so running `config` again only changes what you type.
-- **`-`** clears an optional value. A required value can't be left empty; `config` asks again.
-- A choice takes its name or its number (`2` for *Cloud*).
-- Web addresses must start with `https://` (or `http://`), e-mail addresses need an `@`; anything else is asked again with a hint.
-- Tokens stay hidden while you type or paste them; each character shows as `*`. Enter keeps a saved token.
-- **Ctrl+C** stops at any point, and nothing is saved until you answer *yes* to the summary.
+- Text fields start with the saved value already filled in: **Enter** keeps it, or edit it with the arrow keys and Backspace. Running `config` again only changes what you touch.
+- Type **`-`** to clear an optional value. A required value can't be left empty.
+- Choices (Deployment, Renderer, …) are picked with **↑ ↓** and Enter; the saved choice (or the default) is preselected.
+- Web addresses must start with `https://` (or `http://`), e-mail addresses need an `@`; anything else shows a hint and is asked again.
+- Tokens show as `*` while you type or paste them. Enter keeps a saved token.
+- A summary table comes last; nothing is saved until you answer *y*. **Ctrl+C** stops at any point without saving.
 
 ```
-== Jira ==
+── Jira ────────────────────────────────────────────────────────
 
-  Base URL (required)
-    The address of your Jira site, as you open it in the browser.
-    Cloud: https://your-site.atlassian.net
-    Data Center: https://host/context-path
-    Example: https://acme.atlassian.net
-  > Base URL: https://acme.atlassian.net
-  …
-  API token (required)
-    Cloud: an API token, created at https://id.atlassian.com/manage-profile/security/api-tokens
-    Data Center: a personal access token (your profile picture > Profile > Personal Access Tokens).
-    The token stays hidden while you type or paste it (* per character).
-  > API token: ************************
+Base URL (required)
+  The address of your Jira site, as you open it in the browser.
+  Cloud: https://your-site.atlassian.net
+  Data Center: https://host/context-path
+  Example: https://acme.atlassian.net
+Base URL: https://acme.atlassian.net
 
-== Summary ==
-  Jira
-    Base URL    https://acme.atlassian.net
-    Email       jane.doe@acme.com
-    Deployment  Auto (default)
-    API token   new, goes to Windows Credential Manager
+Deployment (optional, default Auto)
+  Auto: Cloud for *.atlassian.net or when an email is set, otherwise Data Center.
+> Auto
+  Cloud
+  DataCenter
 
-Save these settings? [Y/n]:
+API token (required)
+  Cloud: an API token, created at https://id.atlassian.com/manage-profile/security/api-tokens
+  Data Center: a personal access token (your profile picture > Profile > Personal Access Tokens).
+  Type or paste it; it shows as *.
+API token: ************************
+
+                        Summary
+┌────────────┬──────────────────────────────────────────┐
+│ Setting    │ Value                                    │
+├────────────┼──────────────────────────────────────────┤
+│ Base URL   │ https://acme.atlassian.net               │
+│ Email      │ jane.doe@acme.com                        │
+│ Deployment │ Auto (default)                           │
+│ API token  │ new, goes to Windows Credential Manager  │
+└────────────┴──────────────────────────────────────────┘
+Save these settings? [y/n] (y):
 ```
+
+The UI works in Windows Terminal and the Windows console, macOS Terminal and iTerm2, and Linux terminals. **`config --plain`** asks line by line instead (for screen readers, or a terminal that doesn't handle the UI); there, Enter keeps the value in `[brackets]` and a choice takes its name or number. `config` falls back to these plain questions by itself when the terminal can't move the cursor.
 
 | Program | Asks for |
 |---|---|

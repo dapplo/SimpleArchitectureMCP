@@ -6,6 +6,7 @@ using SimpleArchitectureMcp.Server.Core.Security;
 using SimpleArchitectureMcp.Server.Core.Skills;
 using SimpleArchitectureMcp.Server.Modules.Jira;
 using SimpleArchitectureMcp.Tests.Confluence;
+using Spectre.Console.Testing;
 
 namespace SimpleArchitectureMcp.Tests.Core;
 
@@ -184,6 +185,76 @@ public sealed class SingleSkillTests : IDisposable
         Assert.Contains("API token is required", questions, StringComparison.Ordinal);
         Assert.Contains("Nothing was saved.", stdout, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(SkillDir, SingleSkill.ConfigFileName)));
+    }
+
+    /// <summary>Runs <c>config</c> in the terminal UI on a test console; <paramref name="keys"/> pushes the key presses.</summary>
+    private async Task<(int Exit, string Stdout, string Screen)> ConfigUiAsync(Action<TestConsoleInput> keys)
+    {
+        _terminal = true;
+        var console = new TestConsole().Interactive();
+        console.Profile.Width = 120;
+        keys(console.Input);
+        SingleSkill.UseTerminalUi(console);
+        try
+        {
+            var (exit, stdout) = await RunAsync(null, "config");
+            return (exit, stdout, console.Output);
+        }
+        finally
+        {
+            SingleSkill.UseTerminalUi(null);
+        }
+    }
+
+    [Fact]
+    public async Task Config_ui_picks_choices_with_the_arrow_keys_and_saves_after_the_summary_table()
+    {
+        const string local = "https://localhost:1";
+
+        var (exit, stdout, screen) = await ConfigUiAsync(input =>
+        {
+            input.PushTextWithEnter("jira.example.com");   // not a web address: asked again
+            input.PushTextWithEnter(local + "/");
+            input.PushKey(ConsoleKey.Enter);               // no email
+            input.PushKey(ConsoleKey.DownArrow);           // Auto -> Cloud
+            input.PushKey(ConsoleKey.Enter);
+            input.PushTextWithEnter(Token);
+            input.PushTextWithEnter("y");
+        });
+
+        Assert.Equal(0, exit);
+        Assert.Contains("Example: https://acme.atlassian.net", screen, StringComparison.Ordinal);
+        Assert.Contains("That isn't a web address", screen, StringComparison.Ordinal);
+        Assert.Contains("Summary", screen, StringComparison.Ordinal);
+        Assert.DoesNotContain(Token, screen, StringComparison.Ordinal);
+        var saved = JsonDocument.Parse(File.ReadAllText(Path.Combine(SkillDir, SingleSkill.ConfigFileName))).RootElement.GetProperty("Jira");
+        Assert.Equal(local, saved.GetProperty("BaseUrl").GetString());
+        Assert.Equal("Cloud", saved.GetProperty("DeploymentType").GetString());
+        Assert.Equal(Token, Store.Read("simple-architecture-mcp/Jira/ApiToken", local));
+        Assert.Contains("config' again", stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Config_ui_starts_with_the_saved_values_and_saves_nothing_when_declined()
+    {
+        Configure(Url, Token);
+        var before = File.ReadAllText(Path.Combine(SkillDir, SingleSkill.ConfigFileName));
+
+        var (exit, stdout, screen) = await ConfigUiAsync(input =>
+        {
+            input.PushKey(ConsoleKey.Enter);   // keeps the URL
+            input.PushKey(ConsoleKey.Enter);   // no email
+            input.PushKey(ConsoleKey.Enter);   // Auto
+            input.PushKey(ConsoleKey.Enter);   // keeps the saved token
+            input.PushTextWithEnter("n");
+        });
+
+        Assert.Equal(0, exit);
+        Assert.Contains(Url, screen, StringComparison.Ordinal);
+        Assert.Contains("Saved in file", screen, StringComparison.Ordinal);
+        Assert.Contains("Auto (default)", screen, StringComparison.Ordinal);
+        Assert.Contains("Nothing was saved.", stdout, StringComparison.Ordinal);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(SkillDir, SingleSkill.ConfigFileName)));
     }
 
     [Fact]
