@@ -3,14 +3,75 @@ using SimpleArchitectureMcp.Server.Core.Modules;
 
 namespace SimpleArchitectureMcp.Server.Core.Cli;
 
+/// <summary>The questions of <c>config</c>: the terminal UI (<see cref="SpectreConfigPrompt"/>) or plain lines (<see cref="ConfigPrompt"/>).</summary>
+internal interface IConfigUi
+{
+    /// <summary>Whether Ctrl+C reaches the prompts through the cancellation token (else it must end the program).</summary>
+    bool ObservesCancellation { get; }
+
+    void Intro(string self, string file, string store);
+
+    void Section(string title, int index, int count);
+
+    /// <summary>Asks for a value that isn't a token. Returns the new value, or null when it is (or stays) empty.</summary>
+    Task<string?> AskAsync(ModuleSetting setting, string? current, CancellationToken ct);
+
+    /// <summary>Asks for a token without showing it. Returns the new token, or null to keep the saved one (<paramref name="saved"/> says where) or leave it unset.</summary>
+    Task<string?> AskSecretAsync(ModuleSetting setting, string? saved, CancellationToken ct);
+
+    void Summary(IReadOnlyList<(string Title, List<(string Label, string Value)> Rows)> modules);
+
+    Task<bool> ConfirmAsync(string question, CancellationToken ct);
+
+    /// <summary>A line of progress (saving, testing).</summary>
+    void Note(string text);
+
+    /// <summary>The user stopped (Ctrl+C or end of input).</summary>
+    void Stopped();
+}
+
 /// <summary>
-/// The questions of <c>config</c>, for a person at a terminal: each setting is explained (what it is, an example, where
+/// Plain-line questions of <c>config</c> (<c>--plain</c>, or a terminal without cursor control), for a person at a
+/// terminal: each setting is explained (what it is, an example, where
 /// to get a token, whether it's optional, its default) before it is asked, answers are checked (web addresses, emails,
 /// choices, required values) and asked again when they don't fit, and tokens are read without showing them.
 /// Everything goes to <see cref="Output"/> (stderr), never to stdout.
 /// </summary>
-internal sealed class ConfigPrompt(TextReader input, TextWriter output, bool console)
+internal sealed class ConfigPrompt(TextReader input, TextWriter output, bool console) : IConfigUi
 {
+    public bool ObservesCancellation => false;
+
+    public Task<string?> AskAsync(ModuleSetting setting, string? current, CancellationToken ct) => Task.FromResult(Ask(setting, current));
+
+    public Task<string?> AskSecretAsync(ModuleSetting setting, string? saved, CancellationToken ct) => Task.FromResult(AskSecret(setting, saved));
+
+    public Task<bool> ConfirmAsync(string question, CancellationToken ct) => Task.FromResult(Confirm(question));
+
+    public void Summary(IReadOnlyList<(string Title, List<(string Label, string Value)> Rows)> modules)
+    {
+        output.WriteLine();
+        output.WriteLine("== Summary ==");
+        var width = modules.SelectMany(m => m.Rows).Select(r => r.Label.Length).DefaultIfEmpty(0).Max();
+        foreach (var (title, rows) in modules)
+        {
+            output.WriteLine($"  {title}");
+            foreach (var (label, value) in rows)
+            {
+                output.WriteLine($"    {label.PadRight(width)}  {value}");
+            }
+        }
+
+        output.WriteLine();
+    }
+
+    public void Note(string text) => output.WriteLine(text);
+
+    public void Stopped()
+    {
+        output.WriteLine();
+        output.WriteLine("Stopped. Nothing was saved.");
+    }
+
     /// <summary>The user pressed Ctrl+D / Ctrl+Z (end of input): stop without saving.</summary>
     internal sealed class StoppedException() : OperationCanceledException("Stopped. Nothing was saved.");
 
