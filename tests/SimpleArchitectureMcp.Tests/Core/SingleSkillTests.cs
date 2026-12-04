@@ -119,6 +119,73 @@ public sealed class SingleSkillTests : IDisposable
         Assert.Contains($"settings: {Path.Combine(SkillDir, SingleSkill.ConfigFileName)}", shown, StringComparison.Ordinal);
     }
 
+    /// <summary>Runs <c>config</c> in a "terminal" that answers with <paramref name="answers"/>, one per line.</summary>
+    private async Task<(int Exit, string Stdout, string Questions)> ConfigAsync(params string[] answers)
+    {
+        _terminal = true;
+        using var questions = new StringWriter();
+        SingleSkill.UseConsole(new StringReader(string.Join('\n', answers) + "\n"), questions);
+        try
+        {
+            var (exit, stdout) = await RunAsync(null, "config");
+            return (exit, stdout, questions.ToString());
+        }
+        finally
+        {
+            SingleSkill.UseConsole(null, null);
+        }
+    }
+
+    [Fact]
+    public async Task Config_explains_each_setting_checks_answers_and_saves_after_the_summary()
+    {
+        const string local = "https://localhost:1";   // the connection test fails fast
+
+        var (exit, stdout, questions) = await ConfigAsync("jira.example.com", local + "/", "not-an-email", "", "2", Token, "y");
+
+        Assert.Equal(0, exit);
+        Assert.Contains("Example: https://acme.atlassian.net", questions, StringComparison.Ordinal);
+        Assert.Contains("https://id.atlassian.com/manage-profile/security/api-tokens", questions, StringComparison.Ordinal);
+        Assert.Contains("That isn't a web address", questions, StringComparison.Ordinal);
+        Assert.Contains("That isn't an email address", questions, StringComparison.Ordinal);
+        Assert.Contains("1) Auto  2) Cloud  3) DataCenter", questions, StringComparison.Ordinal);
+        Assert.Contains("== Summary ==", questions, StringComparison.Ordinal);
+        Assert.Contains("(not set)", questions, StringComparison.Ordinal);
+        Assert.DoesNotContain(Token, questions, StringComparison.Ordinal);
+        var saved = JsonDocument.Parse(File.ReadAllText(Path.Combine(SkillDir, SingleSkill.ConfigFileName))).RootElement.GetProperty("Jira");
+        Assert.Equal(local, saved.GetProperty("BaseUrl").GetString());
+        Assert.Equal("Cloud", saved.GetProperty("DeploymentType").GetString());
+        Assert.False(saved.TryGetProperty("Email", out _));
+        Assert.Equal(Token, Store.Read("simple-architecture-mcp/Jira/ApiToken", local));
+        Assert.Contains("config' again", stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Config_keeps_values_on_enter_and_saves_nothing_when_the_summary_is_declined()
+    {
+        Configure(Url, Token);
+        var before = File.ReadAllText(Path.Combine(SkillDir, SingleSkill.ConfigFileName));
+
+        var (exit, stdout, questions) = await ConfigAsync("https://changed.example.com", "", "", "", "n");
+
+        Assert.Equal(0, exit);
+        Assert.Contains($"[{Url}]", questions, StringComparison.Ordinal);
+        Assert.Contains("[Auto]", questions, StringComparison.Ordinal);
+        Assert.Contains("Nothing was saved.", stdout, StringComparison.Ordinal);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(SkillDir, SingleSkill.ConfigFileName)));
+    }
+
+    [Fact]
+    public async Task Config_asks_again_for_a_required_token_and_stops_at_end_of_input()
+    {
+        var (exit, stdout, questions) = await ConfigAsync(Url, "", "", "");
+
+        Assert.Equal(0, exit);
+        Assert.Contains("API token is required", questions, StringComparison.Ordinal);
+        Assert.Contains("Nothing was saved.", stdout, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(SkillDir, SingleSkill.ConfigFileName)));
+    }
+
     [Fact]
     public async Task Config_clear_without_a_skill_folder_removes_the_users_settings()
     {

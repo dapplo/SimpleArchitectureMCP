@@ -37,12 +37,18 @@ public static class ConfluenceModule
             Settings =
             [
                 new("BaseUrl", "Base URL", "url", Required: true,
-                    Help: "Cloud: https://your-site.atlassian.net · Data Center: https://host/context-path"),
-                new("Email", "Email", "email", Help: "Cloud only. Leave empty for a Data Center personal access token."),
-                new("ApiToken", "API token", "secret", Required: true, Help: "Cloud API token or Data Center personal access token"),
-                new("DeploymentType", "Deployment", "select", Options: ["Auto", "Cloud", "DataCenter"]),
+                    Help: "The address of your Confluence site, as you open it in the browser. · Cloud: https://your-site.atlassian.net (with or without /wiki) · Data Center: https://host/context-path",
+                    Example: "https://acme.atlassian.net"),
+                new("Email", "Email", "email",
+                    Help: "Cloud: the email address you sign in to Atlassian with (needed together with the API token). · Data Center: leave empty.",
+                    Example: "jane.doe@acme.com"),
+                new("ApiToken", "API token", "secret", Required: true,
+                    Help: "Cloud: an API token, created at https://id.atlassian.com/manage-profile/security/api-tokens · Data Center: a personal access token (your profile picture > Profile > Personal Access Tokens)."),
+                new("DeploymentType", "Deployment", "select", Options: ["Auto", "Cloud", "DataCenter"],
+                    Help: "Auto: Cloud for *.atlassian.net or when an email is set, otherwise Data Center.", Default: "Auto"),
                 new("DiagramApps", "Diagram apps", "text",
-                    Help: "auto (detect), none, or a list: drawio, plantuml, mermaid. Tools for missing apps are hidden."),
+                    Help: "auto (detect), none, or a list: drawio, plantuml, mermaid. Tools for missing apps are hidden.",
+                    Example: "drawio, plantuml", Default: "auto"),
             ],
             Status = sp =>
             {

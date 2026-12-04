@@ -4,7 +4,11 @@ namespace SimpleArchitectureMcp.Server.Core.Modules;
 
 /// <summary>A configurable setting of a module, rendered by the built-in settings page.</summary>
 /// <param name="Kind">text, url, email, secret or select.</param>
-public sealed record ModuleSetting(string Key, string Label, string Kind, bool Required = false, string? Help = null, IReadOnlyList<string>? Options = null);
+/// <param name="Help">What it is and where to find it; " · " separates lines in the terminal.</param>
+/// <param name="Example">A sample value (placeholder on the settings page, "Example:" in <c>config</c>).</param>
+/// <param name="Default">What applies when it is left empty.</param>
+public sealed record ModuleSetting(string Key, string Label, string Kind, bool Required = false, string? Help = null, IReadOnlyList<string>? Options = null,
+    string? Example = null, string? Default = null);
 
 public sealed record ModuleStatus(bool Active, string Message);
 

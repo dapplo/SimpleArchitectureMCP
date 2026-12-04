@@ -79,7 +79,7 @@ function render(m){
     const id=m.name+'-'+s.key;let input;
     if(s.kind==='select'){input=$('select',{id,name:s.key});for(const o of s.options)input.append($('option',{value:o,selected:(s.value||s.options[0])===o},o))}
     else input=$('input',{id,name:s.key,type:s.kind==='secret'?'password':s.kind==='url'?'url':s.kind==='email'?'email':'text',value:s.value||'',
-      placeholder:s.kind==='secret'&&s.hasValue?'•••••••• saved (leave empty to keep)':'',autocomplete:'off'});
+      placeholder:s.kind==='secret'&&s.hasValue?'•••••••• saved (leave empty to keep)':s.example||'',autocomplete:'off'});
     form.append($('label',{htmlFor:id},s.label+(s.required?' *':'')),input);if(s.help)form.append($('div',{className:'help'},s.help));
   }
   const test=$('button',{type:'button',className:'ghost'},'Test connection');
