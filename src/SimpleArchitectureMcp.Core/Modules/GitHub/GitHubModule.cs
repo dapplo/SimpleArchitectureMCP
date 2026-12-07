@@ -43,6 +43,11 @@ public static class GitHubModule
                 new("DefaultRepo", "Default repository", "text", Help: "owner/repo used when a tool call names no repository.",
                     Example: "octocat/hello-world"),
             ],
+            // Enterprise: the token pages of the server entered as Enterprise URL (asked before the token in config).
+            SettingHelp = (section, setting) =>
+                setting.Key == "ApiToken" && Uri.TryCreate(section["BaseUrl"]?.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+                    ? $"Create one at {uri.GetLeftPart(UriPartial.Authority)}/settings/personal-access-tokens/new (fine-grained) or {uri.GetLeftPart(UriPartial.Authority)}/settings/tokens/new (classic). · Fine-grained: Issues read/write (and Metadata read). Classic: repo, or public_repo for public repositories."
+                    : null,
             Status = sp =>
             {
                 var state = sp.GetRequiredService<GitHubConnection>().Current;

@@ -46,6 +46,9 @@ public static class JiraModule
                 new("DeploymentType", "Deployment", "select", Options: ["Auto", "Cloud", "DataCenter"],
                     Help: "Auto: Cloud for *.atlassian.net or when an email is set, otherwise Data Center.", Default: "Auto"),
             ],
+            SettingHelp = (section, setting) => setting.Key == "ApiToken"
+                ? AtlassianTokenHelp.For(section, "/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens")
+                : null,
             Status = sp =>
             {
                 var state = sp.GetRequiredService<JiraConnection>().Current;

@@ -312,7 +312,8 @@ public static class SingleSkill
                         var saved = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(variable)) ? $"Set by the environment variable {variable}"
                             : store.Read(service, account) is not null ? $"Saved in {store.Name}"
                             : null;
-                        var value = await prompt.AskSecretAsync(setting, saved, ct).ConfigureAwait(false);
+                        var asked = module.SettingHelp?.Invoke(updated.GetSection(module.Section), setting) is { } help ? setting with { Help = help } : setting;
+                        var value = await prompt.AskSecretAsync(asked, saved, ct).ConfigureAwait(false);
                         if (!string.IsNullOrEmpty(value))
                         {
                             newSecrets.Add((module, setting, value));
