@@ -58,6 +58,9 @@ public static class ModuleHttpClientExtensions
 
         Resilience(builder, timeout);
 
+        // Inside the resilience step: an answer cut off while its body is read is retried too.
+        builder.AddHttpMessageHandler(() => new BodyBufferHandler());
+
         return builder;
     }
 }

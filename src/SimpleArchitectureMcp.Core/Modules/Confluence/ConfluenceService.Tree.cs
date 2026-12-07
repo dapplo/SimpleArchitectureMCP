@@ -89,9 +89,9 @@ public sealed partial class ConfluenceService
             {
                 page = await Api.GetPageAsync(node.Id, includeBody: true, ct).ConfigureAwait(false);
             }
-            catch (ConfluenceApiException) when (node.Level > 0)
+            catch (Exception ex) when (node.Level > 0 && !ct.IsCancellationRequested && ex is ConfluenceApiException or HttpRequestException or HttpIOException)
             {
-                failed++; // removed or restricted since it was listed; the rest still goes out
+                failed++; // removed or restricted since it was listed, or the network failed after retries; the rest still goes out
                 continue;
             }
 

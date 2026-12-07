@@ -22,14 +22,44 @@ public static class ErrorText
     /// <param name="ct">The call's token: a cancellation it did not ask for is a timeout.</param>
     public static string? Describe(Exception ex, string service, CancellationToken ct) => ex switch
     {
+        // An IOException, but the network's fault (the answer was cut off), not the user's input.
+        HttpIOException io => $"{service} request failed: {Network(io.HttpRequestError, io.Message)}",
         IToolError or ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException or TimeoutException
             or System.Xml.XmlException => ex.Message,
-        HttpRequestException http => $"{service} request failed: {Innermost(http)}",
+        HttpRequestException http => $"{service} request failed: {Network(http.HttpRequestError, Innermost(http))}",
         JsonException => $"{service} sent an unexpected response (not the expected JSON). Check the base URL: a login page, VPN or proxy may be answering instead.",
         // HttpClient and our own deadlines surface as cancellations; a call the client cancelled stays cancelled.
         OperationCanceledException when !ct.IsCancellationRequested => $"{service} did not answer in time. Try again, ask for less, or raise TimeoutSeconds.",
         _ => null,
     };
+
+    /// <summary>
+    /// What went wrong on the network, in words: the single-system programs are trimmed without .NET's message texts,
+    /// so the runtime's own message can be a bare key such as <c>net_http_invalid_response_premature_eof</c>.
+    /// </summary>
+    internal static string Network(HttpRequestError error, string message)
+    {
+        var text = error switch
+        {
+            HttpRequestError.ResponseEnded => "the connection closed before the answer was complete. Try again; if it keeps happening, a proxy or VPN may be cutting off the connection.",
+            HttpRequestError.NameResolutionError => "the host name could not be found. Check the base URL and whether you need a VPN.",
+            HttpRequestError.ConnectionError => "could not connect. Check the base URL, VPN or proxy.",
+            HttpRequestError.SecureConnectionError => "the secure (TLS) connection failed: a certificate problem, or a proxy in between.",
+            HttpRequestError.ProxyTunnelError => "the proxy refused the connection.",
+            HttpRequestError.UserAuthenticationError => "the proxy asked for credentials that were not accepted.",
+            HttpRequestError.HttpProtocolError or HttpRequestError.InvalidResponse => "the server sent an answer that is not valid HTTP. A proxy or VPN may be answering instead.",
+            HttpRequestError.VersionNegotiationError or HttpRequestError.ExtendedConnectNotSupported => "the server does not speak the required HTTP version.",
+            HttpRequestError.ConfigurationLimitExceeded => "the answer was larger than allowed.",
+            _ => null,
+        };
+
+        return text is null ? message : LooksLikeKey(message) ? text : $"{text} ({message})";
+    }
+
+    /// <summary>A resource key instead of a sentence: one word with underscores.</summary>
+    private static bool LooksLikeKey(string message) =>
+        !message.Contains(' ', StringComparison.Ordinal) && message.Contains('_', StringComparison.Ordinal)
+        || message.StartsWith("net_", StringComparison.Ordinal);
 
     /// <summary>"The SSL connection could not be established, see inner exception." is no help; the inner message is.</summary>
     private static string Innermost(HttpRequestException ex)

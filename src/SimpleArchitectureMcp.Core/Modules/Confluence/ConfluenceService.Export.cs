@@ -72,9 +72,9 @@ public sealed partial class ConfluenceService
                 files.Add((path, bytes));
                 local[attachment.Title] = path;
             }
-            catch (ConfluenceApiException)
+            catch (Exception ex) when (ex is ConfluenceApiException or HttpRequestException or HttpIOException && !ct.IsCancellationRequested)
             {
-                // Too large, gone or forbidden: the link keeps pointing at Confluence; carry on with the rest.
+                // Too large, gone, forbidden or cut off after retries: the link keeps pointing at Confluence; carry on with the rest.
             }
         }
 
