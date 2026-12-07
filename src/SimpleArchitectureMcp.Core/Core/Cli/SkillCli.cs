@@ -301,6 +301,7 @@ public static class SkillCli
 
         return ex switch
         {
+            HttpIOException => CliResult.Fail(CliExit.Remote, name, "remote_error", message),
             ArgumentException or IOException or UnauthorizedAccessException or InvalidDataException or System.Xml.XmlException
                 => CliResult.Fail(CliExit.Usage, name, "invalid_input", message),
             TimeoutException or OperationCanceledException

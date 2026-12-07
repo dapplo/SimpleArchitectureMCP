@@ -51,10 +51,11 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
         bool attachments = true,
         [Description("Allow a non-empty target_dir (existing files are kept)")] bool into_existing = false,
         [Description("Replace existing files (only inside target_dir)")] bool overwrite = false,
+        [Description("Continue a stopped export with the same arguments; saved pages are skipped")] bool resume = false,
         IProgress<ProgressNotificationValue>? progress = null,
         CancellationToken cancellationToken = default) =>
         ToolErrors.RunAsync("confluence_export_tree", Service,
-            () => confluence.ExportAsync(page_id, space, target_dir, depth, max_pages, attachments, into_existing, overwrite, Notifications(progress), cancellationToken), cancellationToken);
+            () => confluence.ExportAsync(page_id, space, target_dir, depth, max_pages, attachments, into_existing, overwrite, resume, Notifications(progress), cancellationToken), cancellationToken);
 
     /// <summary>
     /// MCP progress notifications, sent only when the client asked for them (a progress token in the call). The MCP

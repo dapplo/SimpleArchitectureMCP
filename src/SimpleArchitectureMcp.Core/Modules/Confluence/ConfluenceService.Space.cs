@@ -47,12 +47,12 @@ public sealed partial class ConfluenceService
     }
 
     /// <summary>
-    /// <see cref="ExportTreeAsync(string, string?, int, int, bool, bool, bool, IProgress{WorkProgress}?, CancellationToken)"/> for
+    /// <see cref="ExportTreeAsync(string, string?, int, int, bool, bool, bool, bool, IProgress{WorkProgress}?, CancellationToken)"/> for
     /// <paramref name="pageId"/>, or <see cref="ExportSpaceAsync"/> when <paramref name="space"/> is given (then
     /// <paramref name="depth"/> is ignored). <paramref name="maxPages"/> null: the default of the chosen export.
     /// </summary>
     public Task<string> ExportAsync(string? pageId, string? space, string? targetDir, int depth, int? maxPages, bool attachments, bool intoExisting,
-        bool overwrite, IProgress<WorkProgress>? progress, CancellationToken ct)
+        bool overwrite, bool resume, IProgress<WorkProgress>? progress, CancellationToken ct)
     {
         var hasPage = !string.IsNullOrWhiteSpace(pageId);
         var hasSpace = !string.IsNullOrWhiteSpace(space);
@@ -62,18 +62,18 @@ public sealed partial class ConfluenceService
         }
 
         return hasSpace
-            ? ExportSpaceAsync(space!, targetDir, maxPages ?? DefaultSpacePages, attachments, intoExisting, overwrite, progress, ct)
-            : ExportTreeAsync(pageId!, targetDir, depth, maxPages ?? DefaultTreePages, attachments, intoExisting, overwrite, progress, ct);
+            ? ExportSpaceAsync(space!, targetDir, maxPages ?? DefaultSpacePages, attachments, intoExisting, overwrite, resume, progress, ct)
+            : ExportTreeAsync(pageId!, targetDir, depth, maxPages ?? DefaultTreePages, attachments, intoExisting, overwrite, resume, progress, ct);
     }
 
     /// <summary>
     /// Exports every page of a space into <paramref name="targetDir"/>: each top-level page (the home page first) with all
-    /// its descendants, in the layout of <see cref="ExportTreeAsync(string, string?, int, int, bool, bool, bool, IProgress{WorkProgress}?, CancellationToken)"/>.
+    /// its descendants, in the layout of <see cref="ExportTreeAsync(string, string?, int, int, bool, bool, bool, bool, IProgress{WorkProgress}?, CancellationToken)"/>.
     /// A space with one top-level page puts it straight into the target; otherwise each gets its own folder. Returns one line.
     /// </summary>
     /// <param name="space">A space key, or a link to the space or to any of its pages.</param>
     public async Task<string> ExportSpaceAsync(string space, string? targetDir, int maxPages, bool attachments, bool intoExisting, bool overwrite,
-        IProgress<WorkProgress>? progress, CancellationToken ct)
+        bool resume, IProgress<WorkProgress>? progress, CancellationToken ct)
     {
         var key = ParseSpaceKey(space);
         if (maxPages is < 1 or > MaxSpacePages)
@@ -81,7 +81,7 @@ public sealed partial class ConfluenceService
             throw new ArgumentException($"max_pages must be 1 to {MaxSpacePages}.");
         }
 
-        var target = LocalTargetFolder.Validate(targetDir, intoExisting || overwrite);
+        var target = LocalTargetFolder.Validate(targetDir, intoExisting || overwrite || resume, allowParameter: AllowExisting);
         var info = await Api.GetSpaceRootsAsync(key, maxPages + 1, ct).ConfigureAwait(false);   // one more: were some left out?
         var roots = info.RootPages.Where(r => PageIdPattern(r.Id)).ToList();
         if (info.HomepageId is { } home && roots.FindIndex(r => r.Id == home) is var at and > 0)
@@ -114,7 +114,7 @@ public sealed partial class ConfluenceService
         }
         var (nodes, truncated) = await PlanTreeAsync(rootNodes, MaxSpaceDepth, maxPages, progress, ct, reportDeeper: true).ConfigureAwait(false);
         truncated |= roots.Count > maxPages;
-        var counts = await WriteTreeAsync(target, nodes, attachments, overwrite, progress, ct).ConfigureAwait(false);
+        var counts = await WriteTreeAsync(target, nodes, attachments, overwrite, resume, progress, ct).ConfigureAwait(false);
         return Summary(counts, $" of space {info.Key} ({info.Name})", target.Path, attachments,
             truncated ? $"limit reached (max_pages={maxPages}, or deeper than {MaxSpaceDepth} levels), some pages may be left out" : null);
     }

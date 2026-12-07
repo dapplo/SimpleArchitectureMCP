@@ -22,6 +22,9 @@ public class ExportTreeTests
         };
 
         public HashSet<string> Unreadable { get; } = [];
+
+        /// <summary>Pages whose attachment list fails like a dropped connection after the retries.</summary>
+        public HashSet<string> CutOff { get; } = [];
         public List<string> BodyFetches { get; } = [];
 
         public ConfluenceDeploymentType DeploymentType => ConfluenceDeploymentType.Cloud;
@@ -46,6 +49,7 @@ public class ExportTreeTests
             Task.FromResult<IReadOnlyList<ConfluencePageRef>>(Pages[pageId].Children.Take(limit).Select(c => new ConfluencePageRef(c, Pages[c].Title)).ToList());
 
         public Task<IReadOnlyList<ConfluenceAttachmentFile>> GetAttachmentsAsync(string pageId, CancellationToken ct) =>
+            CutOff.Contains(pageId) ? throw new HttpIOException(HttpRequestError.ResponseEnded, "net_http_invalid_response_premature_eof (ResponseEnded)") :
             Task.FromResult<IReadOnlyList<ConfluenceAttachmentFile>>([new($"img{pageId}.png", "image/png", 3, $"/download/attachments/{pageId}/img{pageId}.png")]);
 
         public Task<byte[]> DownloadAttachmentAsync(ConfluenceAttachmentFile attachment, long maxBytes, CancellationToken ct) =>
@@ -152,7 +156,7 @@ public class ExportTreeTests
         api.Unreadable.Add("3");
         var result = await new ConfluenceService(api).ExportTreeAsync("1", dir, 1, 50, attachments: false, intoExisting: false, Ct);
 
-        Assert.EndsWith(", 1 page not readable.", result);
+        Assert.EndsWith(", 1 page not readable (run again with --resume / resume=true to retry only those).", result);
         Directory.Delete(dir, recursive: true);
     }
 
@@ -165,7 +169,7 @@ public class ExportTreeTests
         var svc = new ConfluenceService(new TreeAdapter());
 
         var ex = await Assert.ThrowsAsync<ArgumentException>(() => svc.ExportTreeAsync("1", dir, 1, 50, true, intoExisting: false, Ct));
-        Assert.Contains("into_existing or overwrite", ex.Message);
+        Assert.Contains("into_existing, resume or overwrite", ex.Message);
 
         await svc.ExportTreeAsync("1", dir, 1, 50, true, intoExisting: true, Ct);
         Assert.Equal("mine", File.ReadAllText(notes));
@@ -308,7 +312,7 @@ public class ExportTreeTests
         var api = new TreeAdapter();
 
         var result = await new ConfluenceService(api).ExportAsync(pageId: null, "https://wiki.example.com/display/DOC", dir, depth: 1, maxPages: null,
-            attachments: false, intoExisting: false, overwrite: false, progress: null, Ct);
+            attachments: false, intoExisting: false, overwrite: false, resume: false, progress: null, Ct);
 
         Assert.StartsWith("Exported 6 pages of space DOC (Documentation) to ", result, StringComparison.Ordinal);
         Assert.Contains("Root.md", Listing(dir));
@@ -324,7 +328,7 @@ public class ExportTreeTests
         api.SpaceRoots.Insert(0, "7");
         var progress = new List<Server.Core.Tools.WorkProgress>();
 
-        var result = await new ConfluenceService(api).ExportSpaceAsync("DOC", dir, 1000, attachments: false, intoExisting: false, overwrite: false,
+        var result = await new ConfluenceService(api).ExportSpaceAsync("DOC", dir, 1000, attachments: false, intoExisting: false, overwrite: false, resume: false,
             new SyncProgress(progress.Add), Ct);
 
         Assert.StartsWith("Exported 7 pages", result, StringComparison.Ordinal);
@@ -357,7 +361,7 @@ public class ExportTreeTests
     public async Task Export_needs_either_a_page_or_a_space(string? pageId, string? space)
     {
         var ex = await Assert.ThrowsAsync<ArgumentException>(() => new ConfluenceService(new TreeAdapter())
-            .ExportAsync(pageId, space, NewTarget(), 1, null, false, false, false, null, Ct));
+            .ExportAsync(pageId, space, NewTarget(), 1, null, false, false, false, false, null, Ct));
         Assert.Contains("either page_id", ex.Message, StringComparison.Ordinal);
     }
 
@@ -366,7 +370,7 @@ public class ExportTreeTests
     {
         var dir = NewTarget();
 
-        await Assert.ThrowsAsync<ConfluenceApiException>(() => new ConfluenceService(new TreeAdapter()).ExportSpaceAsync("NOPE", dir, 10, false, false, false, null, Ct));
+        await Assert.ThrowsAsync<ConfluenceApiException>(() => new ConfluenceService(new TreeAdapter()).ExportSpaceAsync("NOPE", dir, 10, false, false, false, false, null, Ct));
         Assert.False(Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any());
     }
 
@@ -374,5 +378,45 @@ public class ExportTreeTests
     private sealed class SyncProgress(Action<Server.Core.Tools.WorkProgress> report) : IProgress<Server.Core.Tools.WorkProgress>
     {
         public void Report(Server.Core.Tools.WorkProgress value) => report(value);
+    }
+
+    [Fact]
+    public async Task A_stopped_export_says_how_far_it_got_and_resume_continues_it()
+    {
+        var dir = NewTarget();
+        var api = new TreeAdapter();
+        api.CutOff.Add("5");   // the connection drops at the grandchild; the root and the children are saved by then
+
+        var stopped = await Assert.ThrowsAnyAsync<Exception>(() =>
+            new ConfluenceService(api).ExportTreeAsync("1", dir, 5, 50, attachments: true, intoExisting: false, Ct));
+        Assert.Contains("closed before the answer was complete", Server.Core.Tools.ErrorText.Describe(stopped, "Confluence", Ct), StringComparison.Ordinal);
+        Assert.Contains("--resume", stopped.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Grandchild/Grandchild.md", Listing(dir));
+
+        // A half-written attachment of the page that was cut off is written again.
+        Directory.CreateDirectory(Path.Combine(dir, "Child_ A_B", "Grandchild", "attachments"));
+        await File.WriteAllBytesAsync(Path.Combine(dir, "Child_ A_B", "Grandchild", "attachments", "img5.png"), [9], Ct);
+
+        api.CutOff.Clear();
+        api.BodyFetches.Clear();
+        var result = await new ConfluenceService(api).ExportAsync("1", null, dir, 5, 50, attachments: true, intoExisting: false, overwrite: false,
+            resume: true, progress: null, Ct);
+
+        Assert.Equal(["5", "6"], api.BodyFetches);   // the saved pages are not fetched again
+        Assert.StartsWith("Exported 2 pages", result, StringComparison.Ordinal);
+        Assert.Contains("4 already saved (skipped)", result, StringComparison.Ordinal);
+        Assert.Contains("Child_ A_B/Grandchild/Great-grandchild/Great-grandchild.md", Listing(dir));
+        Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(Path.Combine(dir, "Child_ A_B", "Grandchild", "attachments", "img5.png"), Ct));
+    }
+
+    [Fact]
+    public async Task A_folder_from_an_earlier_export_suggests_resume()
+    {
+        var dir = NewTarget();
+        await new ConfluenceService(new TreeAdapter()).ExportTreeAsync("1", dir, 0, 50, attachments: false, intoExisting: false, Ct);
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() =>
+            new ConfluenceService(new TreeAdapter()).ExportTreeAsync("1", dir, 0, 50, attachments: false, intoExisting: true, Ct));
+        Assert.Contains("resume=true", ex.Message, StringComparison.Ordinal);
     }
 }

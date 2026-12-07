@@ -145,18 +145,30 @@ public abstract partial class ConfluenceAdapterBase(IHttpClientFactory httpClien
         }
 
         var root = RestApiPrefix[..^"rest/api/".Length];
-        using var request = new HttpRequestMessage(HttpMethod.Get, root + link.TrimStart('/'));
-        request.Headers.Authorization = authorization;
-        using var response = await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
+        for (var attempt = 1; ; attempt++)
         {
-            throw await CreateErrorAsync(response, ct).ConfigureAwait(false);
-        }
+            using var request = new HttpRequestMessage(HttpMethod.Get, root + link.TrimStart('/'));
+            request.Headers.Authorization = authorization;
+            using var response = await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw await CreateErrorAsync(response, ct).ConfigureAwait(false);
+            }
 
-        return await Core.Http.BoundedContent.ReadAsBytesAsync(response.Content, maxBytes,
-            () => new ConfluenceApiException(HttpStatusCode.RequestEntityTooLarge, $"Attachment '{attachment.Title}' is larger than {maxBytes / (1024 * 1024)} MB."), ct)
-            .ConfigureAwait(false);
+            try
+            {
+                return await Core.Http.BoundedContent.ReadAsBytesAsync(response.Content, maxBytes,
+                    () => new ConfluenceApiException(HttpStatusCode.RequestEntityTooLarge, $"Attachment '{attachment.Title}' is larger than {maxBytes / (1024 * 1024)} MB."), ct)
+                    .ConfigureAwait(false);
+            }
+            catch (IOException) when (attempt < AttachmentAttempts && !ct.IsCancellationRequested)
+            {
+                // A large file streams past the retry step; a download cut off halfway starts again.
+            }
+        }
     }
+
+    private const int AttachmentAttempts = 3;
 
     protected async Task<T> GetAsync<T>(string path, JsonTypeInfo<T> typeInfo, CancellationToken ct)
     {
