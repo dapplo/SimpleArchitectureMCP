@@ -20,21 +20,33 @@ internal sealed partial class SpectreConfigPrompt(IAnsiConsole console) : IConfi
         console.Profile.Capabilities.Interactive && console.Profile.Capabilities.Ansi;
 
     /// <summary>The UI on stderr (stdout is for the result only).</summary>
-    public static IAnsiConsole CreateConsole() => AnsiConsole.Create(new AnsiConsoleSettings
+    public static IAnsiConsole CreateConsole()
     {
-        Out = new AnsiConsoleOutput(Console.Error),
-        Ansi = AnsiSupport.Detect,
-        ColorSystem = ColorSystemSupport.Detect,
-        Interactive = InteractionSupport.Detect,
-    });
+        var console = AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Out = new AnsiConsoleOutput(Console.Error),
+            Ansi = AnsiSupport.Detect,
+            ColorSystem = ColorSystemSupport.Detect,
+            Interactive = InteractionSupport.Detect,
+        });
+
+        // Spectre judges Unicode by the writer's encoding (always UTF-8 here), not by what the console shows: a Windows
+        // console that could not be switched to UTF-8 gets ASCII rules and borders instead of mojibake.
+        if (!ConsoleText.Unicode)
+        {
+            console.Profile.Capabilities.Unicode = false;
+        }
+
+        return console;
+    }
 
     public void Intro(string self, string file, string store)
     {
-        console.Write(new Rule($"[bold]{Markup.Escape(self)} config[/]").LeftJustified());
+        console.Write(Line($"[bold]{Markup.Escape(self)} config[/]"));
         var grid = new Grid().AddColumn(new GridColumn().NoWrap().PadRight(2)).AddColumn();
         grid.AddRow("[bold]Enter[/]", "accepts the value shown (edit it first with the arrow keys and Backspace)");
         grid.AddRow("[bold]-[/]", "clears an optional value");
-        grid.AddRow("[bold]↑ ↓[/]", "pick a choice");
+        grid.AddRow(console.Profile.Capabilities.Unicode ? "[bold]↑ ↓[/]" : "[bold]Up Down[/]", "pick a choice");
         grid.AddRow("[bold]Ctrl+C[/]", "stops without saving anything");
         console.Write(grid);
         console.MarkupLine($"[dim]Settings are saved in {Markup.Escape(file)}.[/]");
@@ -44,8 +56,20 @@ internal sealed partial class SpectreConfigPrompt(IAnsiConsole console) : IConfi
     public void Section(string title, int index, int count)
     {
         console.WriteLine();
-        console.Write(new Rule(count > 1 ? $"[bold]{Markup.Escape(title)}[/] [dim]({index} of {count})[/]" : $"[bold]{Markup.Escape(title)}[/]")
-            .LeftJustified().RuleStyle("blue"));
+        console.Write(Line(count > 1 ? $"[bold]{Markup.Escape(title)}[/] [dim]({index} of {count})[/]" : $"[bold]{Markup.Escape(title)}[/]")
+            .RuleStyle("blue"));
+    }
+
+    /// <summary>A heading line; tables fall back to ASCII on their own, rules don't, so they get an ASCII border here.</summary>
+    private Rule Line(string title)
+    {
+        var rule = new Rule(title).LeftJustified();
+        if (!console.Profile.Capabilities.Unicode)
+        {
+            rule.Border = BoxBorder.Ascii;
+        }
+
+        return rule;
     }
 
     public async Task<string?> AskAsync(ModuleSetting setting, string? current, CancellationToken ct)

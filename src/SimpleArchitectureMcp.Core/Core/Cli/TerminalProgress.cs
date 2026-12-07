@@ -29,10 +29,16 @@ internal sealed class TerminalProgress(TextWriter stderr) : IProgress<WorkProgre
             _last = now;
             var text = value.Done > 0 ? $"[{value.Done}/{value.Total}] {value.Message}" : value.Message;
             var width = Math.Max(20, SafeWidth() - 1);
-            stderr.Write("\r\u001b[2K" + (text.Length > width ? text[..(width - 1)] + "…" : text));
+            stderr.Write("\r\u001b[2K" + (text.Length > width ? Shorten(text, width) : text));
             stderr.Flush();
             _shown = true;
         }
+    }
+
+    private static string Shorten(string text, int width)
+    {
+        var ellipsis = ConsoleText.Pick("…", "...");
+        return text[..(width - ellipsis.Length)] + ellipsis;
     }
 
     /// <summary>Removes the line before the result is printed.</summary>
