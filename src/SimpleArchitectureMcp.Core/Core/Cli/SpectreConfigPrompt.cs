@@ -24,7 +24,7 @@ internal sealed partial class SpectreConfigPrompt(IAnsiConsole console) : IConfi
     {
         var console = AnsiConsole.Create(new AnsiConsoleSettings
         {
-            Out = new AnsiConsoleOutput(Console.Error),
+            Out = new PromptOutput(new AnsiConsoleOutput(Console.Error)),
             Ansi = AnsiSupport.Detect,
             ColorSystem = ColorSystemSupport.Detect,
             Interactive = InteractionSupport.Detect,
@@ -222,4 +222,14 @@ internal sealed partial class SpectreConfigPrompt(IAnsiConsole console) : IConfi
 
     [GeneratedRegex(@"https?://[^\s]+")]
     private static partial Regex Url();
+
+    /// <summary>stderr as Spectre sees it (terminal, size), but written through at once so typing shows as it happens.</summary>
+    private sealed class PromptOutput(AnsiConsoleOutput stderr) : IAnsiConsoleOutput
+    {
+        public TextWriter Writer { get; } = new FlushingWriter(stderr.Writer);
+        public bool IsTerminal => stderr.IsTerminal;
+        public int Width => stderr.Width;
+        public int Height => stderr.Height;
+        public void SetEncoding(System.Text.Encoding encoding) => stderr.SetEncoding(encoding);
+    }
 }
