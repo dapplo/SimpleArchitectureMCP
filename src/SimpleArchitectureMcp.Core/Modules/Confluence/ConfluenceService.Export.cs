@@ -78,6 +78,16 @@ public sealed partial class ConfluenceService
             }
         }
 
+        var missing = UseLocalFiles(root, page, local);
+        return new PageExport(Render(page, root), files, missing);
+    }
+
+    /// <summary>
+    /// Points the page's images and attachment links at the local copies in <paramref name="local"/> (attachment title
+    /// -> path in the export) and adds the draw.io PNG previews. Returns how many shown or linked attachments have no copy.
+    /// </summary>
+    private static int UseLocalFiles(XElement root, ConfluencePage page, IReadOnlyDictionary<string, string> local)
+    {
         var missing = 0;
         foreach (var image in root.Descendants(Ac + "image").ToList())
         {
@@ -120,7 +130,7 @@ public sealed partial class ConfluenceService
             }
         }
 
-        return new PageExport(Render(page, root), files, missing);
+        return missing;
     }
 
     private static string Render(ConfluencePage page, XElement root) =>

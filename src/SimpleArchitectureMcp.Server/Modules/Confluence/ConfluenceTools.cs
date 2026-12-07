@@ -122,6 +122,17 @@ public sealed class ConfluenceTools(ConfluenceService confluence)
         CancellationToken cancellationToken = default) =>
         ToolErrors.RunAsync("confluence_update_page", Service, () => confluence.UpdatePageAsync(page_id, title, body, format, version_message, cancellationToken), cancellationToken);
 
+    [McpServerTool(Name = "confluence_upload_page", Destructive = false)]
+    [Description("Upload an edited export (.md with id/version front matter) to its page: only changed blocks are converted, macros and layouts elsewhere stay as they are. Refused if the page changed since the export unless force.")]
+    public Task<string> UploadPage(
+        [Description("Local .md written by confluence_export_page/export_tree")] string file_path,
+        [Description("Instead of the id in the file")] string? page_id = null,
+        [Description("Upload even if the page changed since the export")] bool force = false,
+        string? version_message = null,
+        CancellationToken cancellationToken = default) =>
+        ToolErrors.RunAsync("confluence_upload_page", Service,
+            () => confluence.UploadPageAsync(file_path, page_id, force, dryRun: false, version_message, cancellationToken), cancellationToken);
+
     [McpServerTool(Name = "confluence_append_to_page", Destructive = false)]
     [Description("Append Markdown to the end of a page without resending its body. Existing macros are preserved.")]
     public Task<string> AppendToPage(
