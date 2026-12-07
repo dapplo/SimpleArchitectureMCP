@@ -213,3 +213,29 @@ public sealed class RedactingWriter(TextWriter inner, Func<SecretRedactor> redac
         base.Dispose(disposing);
     }
 }
+
+/// <summary>
+/// Passes every write on at once, for interactive prompts: <see cref="RedactingWriter"/> holds text until the end of the
+/// line, so a prompt without a newline and the characters echoed while typing never showed and <c>config</c> looked hung.
+/// Prompts never echo a secret (tokens show as <c>*</c>), and the inner writer still redacts what it is given.
+/// </summary>
+public sealed class FlushingWriter(TextWriter inner) : TextWriter
+{
+    public override Encoding Encoding => inner.Encoding;
+
+    public override void Write(char value)
+    {
+        inner.Write(value);
+        inner.Flush();
+    }
+
+    public override void Write(string? value)
+    {
+        inner.Write(value);
+        inner.Flush();
+    }
+
+    public override void Write(char[] buffer, int index, int count) => Write(new string(buffer, index, count));
+
+    public override void Flush() => inner.Flush();
+}

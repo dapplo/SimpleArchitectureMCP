@@ -80,7 +80,7 @@ public static class SingleSkill
             }
         }
 
-        return new ConfigPrompt(Console.In, Console.Error, console: true);
+        return new ConfigPrompt(Console.In, new FlushingWriter(Console.Error), console: true);   // prompts show before Enter
     }
 
     private static readonly AsyncLocal<string?> ProgramOverride = new();
