@@ -154,6 +154,7 @@ The two exports report progress: MCP clients that ask for it (a progress token i
 | `confluence_get_page_children` | `page_id`, `limit` (25) | `id \| title` per child |
 | `confluence_create_page` | `space_key`, `title`, `body` (Markdown), `parent_id?` | `Created <id> \| <title> \| <url>` |
 | `confluence_update_page` | `page_id`, `body` (Markdown, or storage XHTML with `format=storage`), `title?`, `format`, `version_message?` | `Updated <id> to version <n>.` |
+| `confluence_upload_page` | `file_path` (a `.md` from `confluence_export_page` / `confluence_export_tree`, edited), `page_id?` (default: the `id` in its front matter), `force` (false), `version_message?` | `Updated page <id> to version <n> from <file>: 1 block changed, 0 new blocks, 0 blocks removed, 41 blocks kept as they are.` Only the paragraphs, headings, tables, … you edited are converted from Markdown; every other block keeps its original storage (macros, layouts, colours, table styles), also inside layout columns. Local `attachments/…` links become attachment links again. Refused when the page has a newer version than the file's front matter, unless `force=true`. The CLI shows this summary as the preview before `--confirm`. |
 | `confluence_append_to_page` | `page_id`, `body` (Markdown), `version_message?` | `Appended to <id>; now version <n>.` |
 | `confluence_add_drawio` | `page_id`, `file` (`.drawio`), `name?` (default the file name), `png?` (preview) | `Added\|Updated draw.io diagram '<name>' (attachment v<n>) on <id>; page version <n>.` |
 

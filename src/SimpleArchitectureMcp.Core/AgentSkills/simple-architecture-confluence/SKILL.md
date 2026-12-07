@@ -21,20 +21,20 @@ Exit codes: 0 ok, 2 bad arguments, 3 not configured, 4 needs `--confirm`, 5 Conf
 
 Read (no confirmation):
 - `search --query "<CQL or text>" [--space-key KEY] [--limit 10]`: `id | title | space | updated` plus excerpt.
-- `get-page --page-id 123 [--body-format storage]`: front matter and Markdown body.
+- `get-page --page-id 123 [--body-format storage]`: front matter + Markdown.
 - `get-children --page-id 123`
-- `export-page --page-id 123 --save-to ./docs/`: saves a `.md` file and returns one line, not the body. `--save-to ./docs/page.zip` also packs the attachments (Markdown links to `attachments/…`).
-
+- `export-page --page-id 123 --save-to ./docs/`: saves a `.md`, returns one line. `--save-to ./docs/page.zip` adds the attachments.
 - `export-tree --page-id 123 --target-dir ./docs/handbook [--depth 1] [--max-pages 50] [--no-attachments]`: saves the
   page and children (depth 0-5) into a new or empty folder: `<title>.md` + `attachments/` per page, a subfolder
-  per child. `--into-existing` keeps files in a non-empty folder; `--overwrite` replaces them (only on request).
-  If an export stopped, run the same command with `--resume`: pages already saved are skipped.
+  per child. `--into-existing` keeps existing files; `--overwrite` replaces them (only on request).
+  If an export stopped, rerun it with `--resume` (saved pages are skipped).
   `--space KEY` (key or link) instead of `--page-id` exports every page of the space (`--max-pages` 1000).
 
 Write (changes Confluence):
 - `create-page --space-key KEY --title "..." --body-file page.md [--parent-id 123]`
-- `append-page --page-id 123 --body-file more.md`: keeps existing content and macros.
+- `append-page --page-id 123 --body-file more.md`: keeps existing content.
 - `update-page --page-id 123 --body-file page.md [--title ..] [--version-message ..]`: replaces the body.
+- `upload-page --file Page.md`: an edited export; only edited blocks change.
 - `add-drawio --page-id 123 --file diagram.drawio [--name "Overview"]`: same name updates in place.
 
 Rules:
