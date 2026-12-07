@@ -39,13 +39,14 @@ public sealed partial class ConfluenceService
     /// <param name="intoExisting">Allow a target folder that already has files; they are never replaced.</param>
     /// <param name="overwrite">Allow a non-empty target and replace files the export writes again (e.g. a refresh).</param>
     public async Task<string> ExportTreeAsync(string pageId, string? targetDir, int depth, int maxPages, bool attachments, bool intoExisting, CancellationToken ct) =>
-        await ExportTreeAsync(pageId, targetDir, depth, maxPages, attachments, intoExisting, overwrite: false, progress: null, ct).ConfigureAwait(false);
+        await ExportTreeAsync(pageId, targetDir, depth, maxPages, attachments, intoExisting, overwrite: false, resume: false, progress: null, ct).ConfigureAwait(false);
 
     public async Task<string> ExportTreeAsync(string pageId, string? targetDir, int depth, int maxPages, bool attachments, bool intoExisting, bool overwrite, CancellationToken ct) =>
-        await ExportTreeAsync(pageId, targetDir, depth, maxPages, attachments, intoExisting, overwrite, progress: null, ct).ConfigureAwait(false);
+        await ExportTreeAsync(pageId, targetDir, depth, maxPages, attachments, intoExisting, overwrite, resume: false, progress: null, ct).ConfigureAwait(false);
 
+    /// <param name="resume">Continue an export that stopped: pages whose .md is already in the folder are skipped.</param>
     public async Task<string> ExportTreeAsync(string pageId, string? targetDir, int depth, int maxPages, bool attachments, bool intoExisting, bool overwrite,
-        IProgress<WorkProgress>? progress, CancellationToken ct)
+        bool resume, IProgress<WorkProgress>? progress, CancellationToken ct)
     {
         if (depth is < 0 or > MaxTreeDepth)
         {
@@ -58,65 +59,90 @@ public sealed partial class ConfluenceService
         }
 
         // Before any request: a refused folder costs nothing.
-        var target = LocalTargetFolder.Validate(targetDir, intoExisting || overwrite);
+        var target = LocalTargetFolder.Validate(targetDir, intoExisting || overwrite || resume, allowParameter: AllowExisting);
         var id = await ResolvePageIdAsync(pageId, ct).ConfigureAwait(false);
         var root = await Api.GetPageAsync(id, includeBody: false, ct).ConfigureAwait(false);
         var (nodes, truncated) = await PlanTreeAsync([new TreeNode(root.Id, string.Empty, LocalSavePath.FileName(root.Title, ".md"), 0)],
             depth, maxPages, progress, ct).ConfigureAwait(false);
-        var counts = await WriteTreeAsync(target, nodes, attachments, overwrite, progress, ct).ConfigureAwait(false);
+        var counts = await WriteTreeAsync(target, nodes, attachments, overwrite, resume, progress, ct).ConfigureAwait(false);
         return Summary(counts, $" (depth {depth})", target.Path, attachments,
             truncated ? $"limit reached (max_pages={maxPages}), some pages may be left out" : null);
     }
 
-    private sealed record TreeCounts(int Pages, int Files, int Missing, int Failed);
+    private sealed record TreeCounts(int Pages, int Files, int Missing, int Failed, int Skipped);
 
-    /// <summary>Writes the planned pages; every path was checked by <see cref="EnsureNothingExists"/> unless overwriting.</summary>
-    private async Task<TreeCounts> WriteTreeAsync(LocalTargetFolder.Target target, List<TreeNode> nodes, bool attachments, bool overwrite,
+    private const string AllowExisting = "into_existing, resume or overwrite";
+
+    /// <summary>The export stopped partway; the message says how far it got and how to continue.</summary>
+    private sealed class TreeStoppedException(string message, Exception inner) : Exception(message, inner), IToolError;
+
+    /// <summary>
+    /// Writes the planned pages; every path was checked by <see cref="EnsureNothingExists"/> unless overwriting or resuming.
+    /// A page's .md is written after its attachments, so a .md in the folder means the page is complete: that is what
+    /// <paramref name="resume"/> skips. Attachments of a page that was cut off are written again.
+    /// </summary>
+    private async Task<TreeCounts> WriteTreeAsync(LocalTargetFolder.Target target, List<TreeNode> nodes, bool attachments, bool overwrite, bool resume,
         IProgress<WorkProgress>? progress, CancellationToken ct)
     {
-        if (!overwrite)
+        if (!overwrite && !resume)
         {
             EnsureNothingExists(target, nodes);
         }
 
-        int pages = 0, files = 0, missing = 0, failed = 0;
+        int pages = 0, files = 0, missing = 0, failed = 0, skipped = 0;
         long budget = MaxTreeBytes;
         for (var i = 0; i < nodes.Count; i++)
         {
             var node = nodes[i];
-            ConfluencePage page;
-            try
+            var folder = Path.Combine(target.Path, node.Folder);
+            var markdown = Path.Combine(folder, node.FileName);
+            if (resume && !overwrite && File.Exists(markdown))
             {
-                page = await Api.GetPageAsync(node.Id, includeBody: true, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (node.Level > 0 && !ct.IsCancellationRequested && ex is ConfluenceApiException or HttpRequestException or HttpIOException)
-            {
-                failed++; // removed or restricted since it was listed, or the network failed after retries; the rest still goes out
+                skipped++;
                 continue;
             }
 
-            progress?.Report(new WorkProgress(i + 1, nodes.Count, page.Title));
-            var export = await ExportMarkdownAsync(page, attachments, ct, budget).ConfigureAwait(false);
-            var folder = Path.Combine(target.Path, node.Folder);
-            await using (var stream = LocalTargetFolder.Create(target, Path.Combine(folder, node.FileName), overwrite))
-            await using (var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+            try
             {
-                await writer.WriteAsync(export.Markdown.AsMemory(), ct).ConfigureAwait(false);
-            }
+                ConfluencePage page;
+                try
+                {
+                    page = await Api.GetPageAsync(node.Id, includeBody: true, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (node.Level > 0 && !ct.IsCancellationRequested && ex is ConfluenceApiException or HttpRequestException or HttpIOException)
+                {
+                    failed++; // removed or restricted since it was listed, or the network failed after retries; the rest still goes out
+                    continue;
+                }
 
-            foreach (var (path, content) in export.Files)
+                progress?.Report(new WorkProgress(i + 1, nodes.Count, page.Title));
+                var export = await ExportMarkdownAsync(page, attachments, ct, budget).ConfigureAwait(false);
+                foreach (var (path, content) in export.Files)
+                {
+                    await using var stream = LocalTargetFolder.Create(target, Path.Combine(folder, path.Replace('/', Path.DirectorySeparatorChar)), overwrite || resume);
+                    await stream.WriteAsync(content, ct).ConfigureAwait(false);
+                    budget -= content.Length;
+                }
+
+                await using (var stream = LocalTargetFolder.Create(target, markdown, overwrite))
+                await using (var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+                {
+                    await writer.WriteAsync(export.Markdown.AsMemory(), ct).ConfigureAwait(false);
+                }
+
+                pages++;
+                files += export.Files.Count;
+                missing += export.Missing;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && (pages > 0 || skipped > 0) && ErrorText.Describe(ex, "Confluence", ct) is { } why)
             {
-                await using var stream = LocalTargetFolder.Create(target, Path.Combine(folder, path.Replace('/', Path.DirectorySeparatorChar)), overwrite);
-                await stream.WriteAsync(content, ct).ConfigureAwait(false);
-                budget -= content.Length;
+                throw new TreeStoppedException(
+                    $"{why.TrimEnd('.')}. Stopped at page {i + 1} of {nodes.Count}; {pages + skipped} page{(pages + skipped == 1 ? " is" : "s are")} saved in {target.Path}. "
+                    + "Run the same export again with --resume (resume=true) to continue: saved pages are skipped.", ex);
             }
-
-            pages++;
-            files += export.Files.Count;
-            missing += export.Missing;
         }
 
-        return new TreeCounts(pages, files, missing, failed);
+        return new TreeCounts(pages, files, missing, failed, skipped);
     }
 
     private static string Summary(TreeCounts c, string scope, string targetPath, bool attachments, string? truncatedNote)
@@ -131,9 +157,14 @@ public sealed partial class ConfluenceService
             }
         }
 
+        if (c.Skipped > 0)
+        {
+            sb.Append($", {c.Skipped} already saved (skipped)");
+        }
+
         if (c.Failed > 0)
         {
-            sb.Append($", {c.Failed} page{(c.Failed == 1 ? "" : "s")} not readable");
+            sb.Append($", {c.Failed} page{(c.Failed == 1 ? "" : "s")} not readable (run again with --resume / resume=true to retry only those)");
         }
 
         if (truncatedNote is not null)
@@ -234,7 +265,7 @@ public sealed partial class ConfluenceService
 
         if (taken.Count > 0)
         {
-            throw new ArgumentException($"{taken[0]}{(taken.Count > 1 ? $" and {taken.Count - 1} more" : "")} already exist{(taken.Count > 1 ? "" : "s")} in {target.Path}; nothing was written. Use a new folder, or overwrite=true to replace them.");
+            throw new ArgumentException($"{taken[0]}{(taken.Count > 1 ? $" and {taken.Count - 1} more" : "")} already exist{(taken.Count > 1 ? "" : "s")} in {target.Path}; nothing was written. Use a new folder, resume=true (--resume) to continue an export that stopped, or overwrite=true to replace them.");
         }
     }
 }
