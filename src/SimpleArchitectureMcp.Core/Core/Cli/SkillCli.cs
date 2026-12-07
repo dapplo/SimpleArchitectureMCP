@@ -41,15 +41,15 @@ public static class SkillCli
     /// </summary>
     public static IProgress<WorkProgress>? Progress { get => ScopedProgress.Value; internal set => ScopedProgress.Value = value; }
 
-    /// <summary>Entry point from Program.cs. Console output is UTF-8; anything a library writes to Console.Out goes to stderr.</summary>
+    /// <summary>Entry point from Program.cs. Console output is UTF-8 (a Windows console is switched to it for the run); anything a library writes to Console.Out goes to stderr.</summary>
     public static async Task<int> RunAsync(string[] args)
     {
+        using var codePage = ConsoleText.UseUtf8();   // before SetOut: a Windows console shows the UTF-8 we write
         var stdout = Console.OpenStandardOutput();
         SecretRedactor redactor = SecretRedactor.None;
         var stderr = new RedactingWriter(new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true }, () => redactor);
         Console.SetOut(stderr);
         Console.SetError(stderr);
-        Console.InputEncoding = new UTF8Encoding(false);
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>

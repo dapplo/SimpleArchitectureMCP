@@ -188,11 +188,12 @@ public sealed class SingleSkillTests : IDisposable
     }
 
     /// <summary>Runs <c>config</c> in the terminal UI on a test console; <paramref name="keys"/> pushes the key presses.</summary>
-    private async Task<(int Exit, string Stdout, string Screen)> ConfigUiAsync(Action<TestConsoleInput> keys)
+    private async Task<(int Exit, string Stdout, string Screen)> ConfigUiAsync(Action<TestConsoleInput> keys, bool unicode = true)
     {
         _terminal = true;
         var console = new TestConsole().Interactive();
         console.Profile.Width = 120;
+        console.Profile.Capabilities.Unicode = unicode;
         keys(console.Input);
         SingleSkill.UseTerminalUi(console);
         try
@@ -232,6 +233,18 @@ public sealed class SingleSkillTests : IDisposable
         Assert.Equal("Cloud", saved.GetProperty("DeploymentType").GetString());
         Assert.Equal(Token, Store.Read("simple-architecture-mcp/Jira/ApiToken", local));
         Assert.Contains("config' again", stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Config_ui_draws_ascii_only_on_a_console_without_unicode()
+    {
+        // A Windows console in code page 437 showed the rule lines as "ΓöÇ" and the arrows as "Γåæ Γåô".
+        var (_, _, screen) = await ConfigUiAsync(input => input.PushKey(ConsoleKey.Escape), unicode: false);
+
+        Assert.Contains("Up Down", screen, StringComparison.Ordinal);
+        Assert.DoesNotContain("↑", screen, StringComparison.Ordinal);
+        Assert.DoesNotContain("─", screen, StringComparison.Ordinal);
+        Assert.Contains("---", screen, StringComparison.Ordinal);
     }
 
     [Fact]
