@@ -50,6 +50,9 @@ public static class ConfluenceModule
                     Help: "auto (detect), none, or a list: drawio, plantuml, mermaid. Tools for missing apps are hidden.",
                     Example: "drawio, plantuml", Default: "auto"),
             ],
+            SettingHelp = (section, setting) => setting.Key == "ApiToken"
+                ? AtlassianTokenHelp.For(section, "/plugins/personalaccesstokens/usertokens.action")
+                : null,
             Status = sp =>
             {
                 var state = sp.GetRequiredService<ConfluenceConnection>().Current;

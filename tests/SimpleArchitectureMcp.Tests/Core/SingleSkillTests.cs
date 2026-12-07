@@ -177,6 +177,16 @@ public sealed class SingleSkillTests : IDisposable
     }
 
     [Fact]
+    public async Task Config_links_the_token_page_of_the_data_center_entered_above()
+    {
+        var (_, _, questions) = await ConfigAsync(Url + "/jira/", "", "", "");   // no email, Auto: Data Center
+
+        Assert.Contains(Url + "/jira/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens",
+            questions, StringComparison.Ordinal);
+        Assert.DoesNotContain("id.atlassian.com", questions, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Config_asks_again_for_a_required_token_and_stops_at_end_of_input()
     {
         var (exit, stdout, questions) = await ConfigAsync(Url, "", "", "");

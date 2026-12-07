@@ -33,6 +33,12 @@ public sealed class ModuleDescriptor
     /// </summary>
     public Func<IServiceProvider, string, CancellationToken, ValueTask<string?>>? ToolUnavailable { get; init; }
 
+    /// <summary>
+    /// Optional help that depends on what was entered before (the module's configuration section so far), used by
+    /// <c>config</c> for tokens: e.g. the page to create one on, built from the base URL. Null keeps <see cref="ModuleSetting.Help"/>.
+    /// </summary>
+    public Func<IConfiguration, ModuleSetting, string?>? SettingHelp { get; init; }
+
     /// <summary>Optional connectivity check used by the settings page ("Test connection").</summary>
     public Func<IServiceProvider, CancellationToken, Task<string>>? Test { get; init; }
 
